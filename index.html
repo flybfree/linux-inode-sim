@@ -1,0 +1,1677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>inode/lab — files, inodes, hard links &amp; symlinks</title>
+<style>
+:root{
+  --bg:#0b0f14; --panel:#131a24; --panel2:#172030; --line:#22303f;
+  --fg:#d7e2ee; --dim:#7d8fa3; --dimmer:#55657a;
+  --dir:#58a6ff; --file:#7ee787; --sym:#d2a8ff; --ino:#ffa657; --blk:#79c0ff;
+  --err:#ff6b6b; --warn:#ffd479; --ok:#7ee787; --accent:#4cc2ff;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;color:var(--fg);font-family:var(--sans);font-size:13px;overflow:hidden;
+  background:
+    radial-gradient(1200px 600px at 15% -10%, #16283a 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #1a2233 0%, transparent 55%),
+    var(--bg);
+}
+#app{display:grid;grid-template-rows:auto 1fr;height:100vh}
+header{
+  display:flex;align-items:center;gap:16px;padding:8px 14px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line);background:rgba(11,15,20,.8);backdrop-filter:blur(6px);
+}
+.brand{font-family:var(--mono);font-weight:700;font-size:15px;white-space:nowrap}
+.brand b{color:var(--ino)} .brand i{color:var(--accent);font-style:normal}
+.tag{color:var(--dim);font-size:11.5px;white-space:nowrap}
+.spacer{flex:1 1 auto}
+button,select,input[type=text]{
+  font:inherit;font-size:12px;color:var(--fg);background:var(--panel2);
+  border:1px solid var(--line);border-radius:6px;padding:4px 9px;
+}
+button{cursor:pointer}
+button:hover{border-color:var(--accent);color:#fff}
+button.primary{background:#123047;border-color:#1d5a80;color:#bfe6ff}
+.chk{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:11.5px;cursor:pointer;user-select:none}
+.chk input{accent-color:var(--accent)}
+.gauge{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.gauge .bar{width:74px;height:7px;border-radius:4px;background:#0b1119;border:1px solid var(--line);overflow:hidden}
+.gauge .bar i{display:block;height:100%;background:linear-gradient(90deg,#2f7d5a,#7ee787);transition:width .3s}
+.gauge.hot .bar i{background:linear-gradient(90deg,#a3543a,#ff6b6b)}
+main{display:grid;grid-template-columns:minmax(330px,25%) 1fr minmax(240px,18%);min-height:0}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--line)}
+.pane:last-child{border-right:none}
+.pane-head{
+  display:flex;align-items:center;gap:8px;padding:6px 11px;font-size:10.5px;letter-spacing:.13em;
+  text-transform:uppercase;color:var(--dim);border-bottom:1px solid var(--line);background:rgba(23,32,48,.5);
+}
+.pane-head .dot{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.scroll{overflow:auto;flex:1 1 auto;min-height:0}
+/* ---------- terminal ---------- */
+#term{font-family:var(--mono);font-size:11.5px;line-height:1.55;padding:9px 11px;white-space:pre-wrap;overflow-wrap:break-word}
+#term .ln{display:block}
+.c-dim{color:var(--dimmer)} .c-err{color:var(--err)} .c-ok{color:var(--ok)}
+.c-hdr{color:var(--accent);font-weight:600} .c-dir{color:var(--dir)} .c-file{color:var(--file)}
+.c-sym{color:var(--sym)} .c-ino{color:var(--ino)} .c-blk{color:var(--blk)} .c-warn{color:var(--warn)}
+.c-num{color:#a5d6ff}
+.ps1{color:var(--ok);white-space:nowrap}
+.ps1 .p{color:var(--dir)}
+#promptline{display:flex;gap:7px;align-items:baseline;padding:7px 11px;border-top:1px solid var(--line);background:rgba(11,17,25,.6)}
+#promptline .ps1{font-family:var(--mono);font-size:12px}
+#cmd{flex:1 1 auto;background:transparent;border:none;outline:none;font-family:var(--mono);font-size:12px;color:#fff;padding:0}
+.chips{display:flex;flex-wrap:wrap;gap:4px;padding:7px 10px;border-top:1px solid var(--line);background:rgba(19,26,36,.55)}
+.chip{font-family:var(--mono);font-size:10.5px;padding:2px 7px;border-radius:20px;background:#0f1721;border:1px solid var(--line);color:var(--dim);cursor:pointer}
+.chip:hover{border-color:var(--accent);color:var(--accent);background:#132234}
+/* ---------- board ---------- */
+#board{overflow:auto;position:relative;flex:1 1 auto;min-height:0}
+#canvas{position:relative;display:grid;grid-template-columns:minmax(212px,1fr) minmax(262px,1.25fr) minmax(230px,1fr);gap:0 26px;padding:12px 12px 60px 10px}
+#wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:4}
+#wires path{fill:none;stroke-width:1.4;opacity:.3}
+#wires path.w-hard{stroke:var(--file)}
+#wires path.w-data{stroke:var(--blk);stroke-dasharray:3 3}
+#wires path.w-sym{stroke:var(--sym);stroke-dasharray:5 4}
+#wires path.hot{opacity:1;stroke-width:2.2}
+#wires path.casing{stroke:#05080c;stroke-width:5;opacity:.85;marker-end:none}
+.col{position:relative;z-index:2;display:flex;flex-direction:column;gap:9px;min-width:0}
+.col > h2{
+  font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--dim);
+  margin:0 0 1px 2px;font-weight:600;position:sticky;top:0;
+}
+.fshead{
+  font-family:var(--mono);font-size:10px;color:var(--dimmer);border-left:2px solid var(--line);
+  padding:1px 0 1px 7px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.card{
+  background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+  border-radius:8px;padding:5px 6px 6px;width:100%;min-width:0;
+}
+.card.focus{border-color:var(--accent);box-shadow:0 0 0 1px rgba(76,194,255,.35),0 6px 22px -12px #000}
+.card > .ch{
+  display:flex;align-items:baseline;gap:4px 7px;flex-wrap:wrap;font-family:var(--mono);font-size:11px;
+  padding:1px 2px 5px;border-bottom:1px dashed var(--line);margin-bottom:4px;
+}
+.card > .ch .nm{color:var(--dir);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.card > .ch .meta{color:var(--dimmer);font-size:9.5px;margin-left:auto;white-space:nowrap}
+.row{
+  display:grid;grid-template-columns:13px 1fr auto auto;gap:5px;align-items:center;
+  font-family:var(--mono);font-size:11px;padding:2px 3px;border-radius:5px;cursor:pointer;
+}
+.row:hover{background:#1d2937}
+.row.hl{background:#1c3345;box-shadow:inset 0 0 0 1px rgba(76,194,255,.5)}
+.row .ic{width:13px;text-align:center;font-size:10px}
+.row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .ino{color:var(--ino);font-size:10px}
+.row .sz{color:var(--dimmer);font-size:9.5px;min-width:30px;text-align:right}
+.row .lk{color:var(--warn);font-size:10px;min-width:20px;text-align:right}
+.t-file .ic{color:var(--file)} .t-dir .ic{color:var(--dir)} .t-sym .ic{color:var(--sym)}
+.t-sym .nm{color:var(--sym)} .t-dir .nm{color:var(--dir)} .t-file .nm{color:var(--file)}
+.t-orphan{opacity:.62}
+.t-orphan .nm{text-decoration:line-through;color:var(--err)!important}
+/* inode table */
+.itab{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:8px;padding:4px 5px;width:100%;min-width:0}
+.irow{
+  display:grid;grid-template-columns:26px 13px 22px 1fr;gap:5px;align-items:center;
+  font-family:var(--mono);font-size:10.5px;padding:3px 3px;border-radius:5px;cursor:pointer;border:1px solid transparent;
+}
+.irow:hover{background:#1d2937}
+.irow.hl{background:#1c3345;border-color:rgba(76,194,255,.55)}
+.irow .n{color:var(--ino);font-weight:600}
+.irow .ty{text-align:center}
+.irow .nl{color:var(--warn);text-align:right}
+.irow .info{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.irow .info .tgt{color:var(--sym)}
+.ihead{display:grid;grid-template-columns:26px 13px 22px 1fr;gap:5px;padding:2px 3px 4px;
+  font-family:var(--mono);font-size:8.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dimmer)}
+.ihead span:nth-child(3){text-align:right}
+.badge{font-size:9px;padding:0 4px;border-radius:3px;border:1px solid;margin-left:4px}
+.b-open{color:var(--warn);border-color:#5a4a20;background:#241d0d}
+.b-orphan{color:var(--err);border-color:#5a2626;background:#240f0f}
+.b-fast{color:var(--sym);border-color:#3f2f57;background:#1a1226}
+/* blocks */
+.blkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(102px,1fr));gap:5px;width:100%;min-width:0}
+.blk{
+  background:linear-gradient(180deg,#14202e,#111a25);border:1px solid var(--line);border-radius:7px;
+  padding:3px 5px 4px;font-family:var(--mono);font-size:9.5px;cursor:pointer;
+}
+.blk:hover{border-color:var(--blk)}
+.blk.hl{border-color:var(--blk);background:#16303f;box-shadow:0 0 0 1px rgba(121,192,255,.45)}
+.blk .bh{display:flex;justify-content:space-between;color:var(--blk);font-size:9.5px;margin-bottom:2px}
+.blk .bd{color:#9fb6cc;white-space:pre-wrap;word-break:break-all;line-height:1.35;min-height:14px}
+.blk .bd .ent{color:var(--dir)} .blk .bd .ar{color:var(--dimmer)} .blk .bd .ti{color:var(--sym)}
+.blk.free{border-style:dashed;opacity:.4}
+.empty{color:var(--dimmer);font-family:var(--mono);font-size:10px;padding:5px 3px;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* right pane */
+#explain{padding:10px 12px;font-size:12.5px;line-height:1.6;border-bottom:1px solid var(--line)}
+#explain h3{margin:0 0 5px;font-size:13px;color:var(--accent)}
+#explain p{margin:0 0 7px}
+#explain code{font-family:var(--mono);font-size:11.5px;background:#0f1721;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:#a5d6ff}
+#explain code.k{color:var(--ino)} #explain code.g{color:var(--file)} #explain code.p{color:var(--sym)}
+#explain .key{border-left:3px solid var(--ino);background:rgba(255,166,87,.07);padding:6px 9px;border-radius:0 6px 6px 0;margin:7px 0}
+#explain .key b{color:var(--ino)}
+#explain .warn{border-left:3px solid var(--warn);background:rgba(255,212,121,.07);padding:6px 9px;border-radius:0 6px 6px 0;margin:7px 0}
+#explain .warn b{color:var(--warn)}
+.scn{padding:8px 10px;border-bottom:1px solid var(--line)}
+.scnbtn{display:block;width:100%;text-align:left;margin-bottom:4px;padding:5px 8px;border-radius:6px;background:#0f1721;border:1px solid var(--line)}
+.scnbtn:hover{border-color:var(--accent)}
+.scnbtn .t{font-size:12px;color:var(--fg);font-weight:600}
+.scnbtn .d{font-size:10.5px;color:var(--dim);margin-top:1px}
+.scnbtn.on{border-color:var(--accent);background:#12283a}
+.flash{animation:fl .9s ease-out}
+@keyframes fl{0%{background:#2b5d7a;box-shadow:0 0 0 2px rgba(76,194,255,.7)}100%{background:transparent}}
+.legend{padding:9px 12px;font-size:11px;color:var(--dim);line-height:1.7}
+.legend b{color:var(--fg);font-weight:600}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:#0f1721;color:var(--dim)}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-track{background:#0b1119}
+::-webkit-scrollbar-thumb{background:#22303f;border-radius:5px;border:2px solid #0b1119}
+::-webkit-scrollbar-thumb:hover{background:#33465c}
+@media (max-width:1180px){
+  body{overflow:auto}
+  #app{height:auto;min-height:100vh;max-width:100vw}
+  main{display:flex;flex-direction:column;min-width:0;max-width:100vw}
+  .pane{border-right:none;border-bottom:1px solid var(--line);min-height:0;min-width:0;overflow:hidden}
+  .pane .scroll{max-height:46vh}
+  #board{max-height:78vh;max-width:100%}
+  #canvas{padding-bottom:24px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <div class="brand"><b>inode</b><i>/</i>lab</div>
+  <div class="tag">files · inodes · hard links · symlinks — a Linux filesystem you can poke at</div>
+  <div class="spacer"></div>
+  <div class="gauge" id="g-ino"><span>inodes</span><div class="bar"><i></i></div><span class="v"></span></div>
+  <div class="gauge" id="g-blk"><span>blocks</span><div class="bar"><i></i></div><span class="v"></span></div>
+  <label class="chk"><input type="checkbox" id="opt-wires" checked> all links</label>
+  <label class="chk"><input type="checkbox" id="opt-hidden"> <code style="font-family:var(--mono)">.</code>/<code style="font-family:var(--mono)">..</code></label>
+  <select id="fsel" title="Which filesystem to draw">
+    <option value="all">both filesystems</option>
+    <option value="/">/ (sda1)</option>
+    <option value="/data">/data (sdb1)</option>
+  </select>
+  <button id="btn-tour" class="primary">▶ Guided tour</button>
+  <button id="btn-reset">Reset</button>
+  <button id="btn-help">?</button>
+</header>
+<main>
+  <!-- ============ terminal ============ -->
+  <section class="pane">
+    <div class="pane-head"><span class="dot"></span>Terminal
+      <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-family:var(--mono);font-size:10.5px" id="cwdlbl"></span>
+    </div>
+    <div class="scroll" id="termscroll"><div id="term"></div></div>
+    <div id="promptline">
+      <span class="ps1" id="ps1"></span>
+      <input id="cmd" type="text" autocomplete="off" spellcheck="false" placeholder="try:  ls -li">
+    </div>
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <!-- ============ visual board ============ -->
+  <section class="pane">
+    <div class="pane-head"><span class="dot" style="background:var(--ino)"></span>On disk
+      <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-size:10px;color:var(--dimmer)">
+        click any name / inode / block to trace it
+      </span>
+    </div>
+    <div id="board">
+      <div id="canvas">
+        <svg id="wires" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="ah-hard" markerWidth="7" markerHeight="7" refX="6" refY="3.2" orient="auto">
+              <path d="M0,0 L7,3.2 L0,6.4 z" fill="#7ee787"></path>
+            </marker>
+            <marker id="ah-data" markerWidth="7" markerHeight="7" refX="6" refY="3.2" orient="auto">
+              <path d="M0,0 L7,3.2 L0,6.4 z" fill="#79c0ff"></path>
+            </marker>
+            <marker id="ah-sym" markerWidth="8" markerHeight="8" refX="6" refY="3.2" orient="auto">
+              <path d="M0,0 L7,3.2 L0,6.4 z" fill="#d2a8ff"></path>
+            </marker>
+          </defs>
+        </svg>
+        <div class="col" id="col-dirs"><h2>① Directories — name → inode maps</h2></div>
+        <div class="col" id="col-inodes"><h2>② Inode table — metadata + block pointers</h2></div>
+        <div class="col" id="col-blocks"><h2>③ Data blocks</h2></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ explanation ============ -->
+  <section class="pane">
+    <div class="pane-head"><span class="dot" style="background:var(--sym)"></span>What just happened</div>
+    <div class="scroll">
+      <div id="explain"></div>
+      <div class="pane-head" style="border-top:1px solid var(--line)"><span class="dot" style="background:var(--file)"></span>Scenarios</div>
+      <div id="scens"></div>
+      <div class="pane-head" style="border-top:1px solid var(--line)"><span class="dot" style="background:var(--blk)"></span>Legend &amp; rules</div>
+      <div class="legend">
+        <div><span class="sw" style="background:var(--dir)"></span><b>Directory</b> — itself a file whose data is a list of
+          <code style="font-family:var(--mono)">(name, inode#)</code> pairs.</div>
+        <div><span class="sw" style="background:var(--file)"></span><b>Regular file</b> — one inode, N names (hard links), M data blocks.</div>
+        <div><span class="sw" style="background:var(--sym)"></span><b>Symlink</b> — its own inode holding a <em>path string</em>.</div>
+        <div><span class="sw" style="background:var(--ino)"></span><b>Inode</b> — the number a name points to. Holds size, perms,
+          timestamps, link count and block pointers. <em>No filename.</em></div>
+        <div><span class="sw" style="background:var(--blk)"></span><b>Data block</b> — where the bytes live. Teaching block size
+          is <b>32 B</b> (real ext4 = 4 KiB) so you can watch allocation.</div>
+        <hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
+        <div><b>The rules this sim enforces</b></div>
+        <div>· <code style="font-family:var(--mono)">rm</code> is really <code style="font-family:var(--mono)">unlink()</code>: it deletes one
+          <em>name</em>, not the file.</div>
+        <div>· Data is freed only when <b>links = 0</b> <em>and</em> <b>open fds = 0</b>.</div>
+        <div>· A hard link cannot cross filesystems (<code style="font-family:var(--mono)">EXDEV</code>) and cannot target a
+          directory.</div>
+        <div>· A symlink can cross filesystems, can point at a directory, and can dangle.</div>
+        <div>· <code style="font-family:var(--mono)">mv</code> in one fs = rename (inode survives).
+          <code style="font-family:var(--mono)">cp</code> = brand-new inode + blocks.</div>
+        <div>· Inodes are a finite resource — run out and you get
+          <code style="font-family:var(--mono)">No space left on device</code> with terabytes free.</div>
+        <hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
+        <div><kbd>↑</kbd>/<kbd>↓</kbd> history · <kbd>Tab</kbd> complete · <kbd>Ctrl</kbd>+<kbd>L</kbd> clear · click a chip to run it</div>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+'use strict';
+/* =========================================================================
+   inode/lab  —  a teaching model of a Linux filesystem
+   A file is TWO things: a directory entry (a name) and an inode.
+   This model keeps them separate on purpose, so you can watch them diverge.
+   ========================================================================= */
+
+const BLK = 32;            // teaching block size (bytes)
+const ENTRIES_PER_BLK = 8; // dir entries per data block
+const MAX_INODES = 46;
+const MAX_BLOCKS = 90;
+const FAST_SYMLINK_MAX = 60; // targets <= this live inside the inode ("fast symlink")
+const SYMLINK_MAX_DEPTH = 8;
+
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+
+let CLOCK = new Date('2026-12-03T09:14:00');
+function tick(sec = 7) { CLOCK = new Date(CLOCK.getTime() + sec * 1000); return new Date(CLOCK); }
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const p2 = n => String(n).padStart(2, '0');
+const lsTime = d => `${MON[d.getMonth()]} ${String(d.getDate()).padStart(2,' ')} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+const statTime = d => `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+const hms = d => `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+
+/* ------------------------------------------------------------------ state */
+const state = {
+  fss: {},          // mount -> fs
+  cwd: { fs: '/', parts: [] },
+  fds: [],          // {fd, fs, ino, path}
+  nextFd: 3,
+  focus: null,      // {fs, ino}
+  hover: null,
+  history: [],
+  hix: -1,
+  scenario: null,
+  sstep: 0,
+  touched: new Set(),
+};
+
+function mkIno(fs, type, mode) {
+  if (Object.keys(fs.inodes).length >= MAX_INODES) return null;
+  const ino = fs.nextIno++;
+  const t = tick();
+  fs.inodes[ino] = { ino, type, mode, uid: 'student', gid: 'student',
+                     atime: t, mtime: t, ctime: t, blocks: [], openFds: 0 };
+  return fs.inodes[ino];
+}
+
+function newFS(mount, dev, devnum) {
+  const fs = { mount, dev, devnum, inodes: {}, blocks: {}, nextIno: 11, nextBlock: 1 };
+  const root = mkIno(fs, 'dir', 0o755);
+  root.ino = 2; root.parent = null;
+  root.entries = [{ name: '.', ino: 2 }, { name: '..', ino: 2 }];
+  delete fs.inodes[11]; fs.inodes[2] = root; fs.nextIno = 11;
+  return fs;
+}
+
+function bootFS() {
+  state.fss = { '/': newFS('/', 'sda1', 0x801), '/data': newFS('/data', 'sdb1', 0x811) };
+  state.cwd = { fs: '/', parts: [] };
+  state.fds = []; state.nextFd = 3; state.focus = null; state.hover = null;
+  const root = 2;
+  const src = mkDirIn(state.fss['/'], root, 'src', 0o755);
+  writeFile(state.fss['/'], src, 'main.c', '#include <stdio.h>\nint main(void){\n  return 0;\n}\n');
+  writeFile(state.fss['/'], src, 'util.c', 'int add(int a,int b){return a+b;}\n');
+  writeFile(state.fss['/'], root, 'README.md', '# project\nFiles are names; inodes are things.\n');
+  writeFile(state.fss['/'], root, 'notes.txt', 'hello inode\n');
+  const data = 2;
+  writeFile(state.fss['/data'], data, 'backup.db', 'SQLITE-format-bytes-here-0123456789abcdef');
+}
+
+function mkDirIn(fs, parentIno, name, mode) {
+  const d = mkIno(fs, 'dir', mode);
+  if (!d) return null;
+  d.entries = [{ name: '.', ino: d.ino }, { name: '..', ino: parentIno }];
+  fs.inodes[parentIno].entries.push({ name, ino: d.ino });
+  syncBlocks(fs, fs.inodes[parentIno]);
+  syncBlocks(fs, d);
+  return d.ino;
+}
+
+function writeFile(fs, dirIno, name, content) {
+  const dir = fs.inodes[dirIno];
+  let e = dir.entries.find(x => x.name === name);
+  let inode;
+  if (e) { inode = fs.inodes[e.ino]; }
+  else {
+    const ni = mkIno(fs, 'file', 0o644);
+    if (ni == null) return null;
+    dir.entries.push({ name, ino: ni.ino });
+    inode = fs.inodes[ni.ino];
+  }
+  inode.content = content;
+  inode.mtime = tick();
+  syncBlocks(fs, dir); syncBlocks(fs, inode);
+  return inode.ino;
+}
+
+/* ------------------------------------------------- block allocation (fake) */
+function neededBlocks(inode) {
+  if (inode.type === 'file') return Math.ceil((inode.content || '').length / BLK);
+  if (inode.type === 'dir')  return Math.ceil(inode.entries.length / ENTRIES_PER_BLK);
+  if (inode.type === 'symlink') return inode.target.length > FAST_SYMLINK_MAX ? 1 : 0;
+  return 0;
+}
+function blockPayload(fs, inode, i) {
+  if (inode.type === 'file') return (inode.content || '').slice(i * BLK, (i + 1) * BLK);
+  if (inode.type === 'dir') {
+    return inode.entries.slice(i * ENTRIES_PER_BLK, (i + 1) * ENTRIES_PER_BLK)
+                       .map(e => `${e.name}:${e.ino}`).join(' ');
+  }
+  if (inode.type === 'symlink') return inode.target;
+  return '';
+}
+function syncBlocks(fs, inode) {
+  const need = neededBlocks(inode);
+  while (inode.blocks.length < need) {
+    if (Object.keys(fs.blocks).length >= MAX_BLOCKS) break; // ENOSPC
+    const id = fs.nextBlock++;
+    fs.blocks[id] = { id, owner: inode.ino };
+    inode.blocks.push(id);
+  }
+  while (inode.blocks.length > need) {
+    const id = inode.blocks.pop();
+    if (fs.blocks[id]) delete fs.blocks[id];
+  }
+  inode.blocks.forEach(id => { if (fs.blocks[id]) fs.blocks[id].owner = inode.ino; });
+}
+function freeInode(fs, ino) {
+  const inode = fs.inodes[ino]; if (!inode) return;
+  inode.blocks.forEach(id => { delete fs.blocks[id]; });
+  delete fs.inodes[ino];
+}
+function nlinkOf(fs, ino) {
+  let n = 0;
+  for (const k in fs.inodes) {
+    const i = fs.inodes[k];
+    if (i.type !== 'dir') continue;
+    for (const e of i.entries) if (e.ino === ino) n++;
+  }
+  return n;
+}
+function findEntry(fs, dirIno, name) {
+  const d = fs.inodes[dirIno];
+  if (!d || d.type !== 'dir') return null;
+  return d.entries.find(e => e.name === name) || null;
+}
+/* unlink one name; free the inode if it was the last one and nothing has it open */
+function keyOf(fsObj) { return mounts().find(k => state.fss[k] === fsObj) || '/'; }
+function dropEntry(fs, dirIno, name) {
+  const d = fs.inodes[dirIno];
+  const idx = d.entries.findIndex(e => e.name === name);
+  if (idx < 0) return null;
+  const e = d.entries[idx];
+  const inode = fs.inodes[e.ino];
+  if (inode && inode.type !== 'dir' && nlinkOf(fs, e.ino) === 1) {
+    const dp = pathOf(keyOf(fs), dirIno);
+    inode.lastPath = (dp === '/' ? '' : dp) + '/' + name;
+  }
+  d.entries.splice(idx, 1);
+  syncBlocks(fs, d);
+  if (inode && inode.type !== 'dir') {
+    if (nlinkOf(fs, e.ino) === 0 && inode.openFds === 0) freeInode(fs, e.ino);
+  }
+  return e;
+}
+
+/* ------------------------------------------------------- path resolution */
+function mounts() { return Object.keys(state.fss); }
+function splitAbs(p) {
+  let best = '/';
+  for (const k of mounts()) if ((p === k || p.startsWith(k + '/')) && k.length > best.length) best = k;
+  return [best, normParts(p.slice(best.length).split('/').filter(Boolean))];
+}
+function normParts(parts) {
+  const out = [];
+  for (const p of parts) {
+    if (p === '' || p === '.') continue;
+    if (p === '..') { if (out.length) out.pop(); continue; }
+    out.push(p);
+  }
+  return out;
+}
+function ENOENT(p) { return { err: `${p}: No such file or directory`, code: 'ENOENT' }; }
+function ENOTDIR(p) { return { err: `${p}: Not a directory`, code: 'ENOTDIR' }; }
+function ELOOP(p)   { return { err: `${p}: Too many levels of symbolic links`, code: 'ELOOP' }; }
+function EEXIST(p)  { return { err: `${p}: File exists`, code: 'EEXIST' }; }
+
+/* Walk a path. followLast=false => stop at a trailing symlink (that is how
+   rm / ln -s / lstat behave). Returns {fs,ino,parts} or {err}. */
+function resolve(raw, followLast = true, depth = 0, orig = raw) {
+  let fsKey, parts;
+  if (raw.startsWith('/')) { [fsKey, parts] = splitAbs(raw); }
+  else { fsKey = state.cwd.fs; parts = normParts(state.cwd.parts.concat(raw.split('/'))); }
+  return walk(fsKey, parts, followLast, depth, orig);
+}
+function walk(fsKey, parts, followLast, depth, orig) {
+  const fs = state.fss[fsKey];
+  let cur = 2;
+  for (let i = 0; i < parts.length; i++) {
+    const inode = fs.inodes[cur];
+    if (!inode || inode.type !== 'dir') return ENOTDIR(orig);
+    const e = findEntry(fs, cur, parts[i]);
+    if (!e) return ENOENT(orig);
+    const nxt = fs.inodes[e.ino];
+    if (!nxt) return ENOENT(orig);
+    const last = i === parts.length - 1;
+    if (nxt.type === 'symlink' && !(last && !followLast)) {
+      if (depth >= SYMLINK_MAX_DEPTH) return ELOOP(orig);
+      const t = nxt.target;
+      if (t.startsWith('/')) {
+        const [k2, p2t] = splitAbs(t);
+        return walk(k2, p2t.concat(parts.slice(i + 1)), followLast, depth + 1, orig);
+      }
+      return walk(fsKey, normParts(parts.slice(0, i).concat(t.split('/'))), followLast, depth + 1, orig);
+    }
+    cur = e.ino;
+  }
+  return { fs: fsKey, ino: cur, parts };
+}
+function resolveParent(raw, followLast = true) {
+  const clean = raw.replace(/\/+$/, '') || '/';
+  let fsKey, parts;
+  if (clean.startsWith('/')) { [fsKey, parts] = splitAbs(clean); }
+  else { fsKey = state.cwd.fs; parts = normParts(state.cwd.parts.concat(clean.split('/'))); }
+  if (!parts.length) return { err: `${raw}: is a directory`, code: 'EISDIR' };
+  const parent = walk(fsKey, parts.slice(0, -1), true, 0, raw);
+  if (parent.err) return parent;
+  const pi = state.fss[fsKey].inodes[parent.ino];
+  if (!pi || pi.type !== 'dir') return ENOTDIR(raw);
+  return { fs: fsKey, dirIno: parent.ino, name: parts[parts.length - 1] };
+}
+/* A directory's "real" name is the (non-. /-..) entry that points at it.
+   Scanning for it is exactly what `find / -inum N` has to do too. */
+function findNameEntry(fs, ino) {
+  for (const k in fs.inodes) {
+    const i = fs.inodes[k];
+    if (i.type !== 'dir') continue;
+    for (const e of i.entries) if (e.ino === ino && e.name !== '.' && e.name !== '..') return { dirIno: +k, name: e.name };
+  }
+  return null;
+}
+function pathOf(fsKey, ino) {
+  const fs = state.fss[fsKey];
+  const parts = []; let cur = ino, guard = 0;
+  while (guard++ < 40) { const f = findNameEntry(fs, cur); if (!f) break; parts.unshift(f.name); cur = f.dirIno; }
+  if (!parts.length) return fsKey;
+  return (fsKey === '/' ? '' : fsKey) + '/' + parts.join('/');
+}
+function displayName(fsKey, ino) {
+  const fs = state.fss[fsKey]; const i = fs.inodes[ino];
+  if (!i) return '?';
+  if (nlinkOf(fs, ino) === 0) return (i.lastPath || `inode${ino}`) + ' (deleted)';
+  return pathOf(fsKey, ino);
+}
+function cwdStr() {
+  const base = state.cwd.fs === '/' ? '' : state.cwd.fs;
+  const s = base + '/' + state.cwd.parts.join('/');
+  return s.length > 1 ? s.replace(/\/+$/, '') : '/';
+}
+function sizeOf(i) {
+  if (i.type === 'file') return (i.content || '').length;
+  if (i.type === 'dir') return 4096;
+  return i.target.length;
+}
+function fmtMode(mode, type) {
+  const t = type === 'dir' ? 'd' : type === 'symlink' ? 'l' : '-';
+  let s = '';
+  for (let g = 2; g >= 0; g--) {
+    const b = (mode >> (g * 3)) & 7;
+    s += (b & 4 ? 'r' : '-') + (b & 2 ? 'w' : '-') + (b & 1 ? 'x' : '-');
+  }
+  return t + s;
+}
+function typeChar(t) { return t === 'dir' ? 'd' : t === 'symlink' ? 'l' : '-'; }
+function iconOf(t) { return t === 'dir' ? '/' : t === 'symlink' ? '@' : '·'; }
+/* ------------------------------------------------------------- commands */
+const L = (t = '', c = '') => ({ t, c });
+const out = (...a) => a;
+function fail(cmd, msg) { return { lines: [L(`${cmd}: ${msg}`, 'c-err')], note: null }; }
+
+const CMDS = {};
+
+CMDS.echo = (a) => ({ lines: [L(a.join(' '))], note: 'Plain `echo` writes to stdout. Add `> file` and the shell redirects stdout to an fd opened on that inode — the redirection is the interesting part.' });
+
+/* Redirection is done by the shell, so it is parsed before command dispatch. */
+function execLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const redir = trimmed.match(/^(.*?)\s*(>>|>)\s*(\S+)\s*$/);
+  if (redir) {
+    const lhs = redir[1].trim();
+    const em = lhs.match(/^echo\b\s*(-n)?\s*([\s\S]*)$/);
+    if (!em) return { lines: [L(`bash: ${lhs.split(/\s+/)[0]}: this sim only supports  echo TEXT > file`, 'c-err')] };
+    const q = s => s.replace(/^(['"])(.*)\1$/, '$2');
+    const text = q(em[2].trim()) + (em[1] ? '' : '\n');
+    return writeRedirect(text, q(redir[3]), redir[2] === '>>');
+  }
+  const parts = trimmed.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+  const argv = parts.map(s => s.replace(/^(['"])(.*)\1$/, '$2'));
+  const name = argv[0];
+  if (!CMDS[name]) return { lines: [L(`${name}: command not found  —  type 'help'`, 'c-err')],
+    note: 'Not a command in this sim. `help` lists what is available.' };
+  return CMDS[name](argv.slice(1));
+}
+
+CMDS.help = () => ({
+  lines: [
+    L('filesystem basics', 'c-hdr'),
+    L('  pwd  cd <dir>  ls [-l] [-i] [-a] [path]  tree  file <p>  stat [-L] <p>  readlink <p>'),
+    L('  cat <p>  echo <text> > f   echo <text> >> f   touch <p>  chmod <mode> <p>'),
+    L('creating & destroying', 'c-hdr'),
+    L('  mkdir [-p] <p>   rmdir <p>   rm [-r] <p>   mv <a> <b>   cp <a> <b>'),
+    L('  ln <target> <linkname>          hard link  (same inode, nlink++)'),
+    L('  ln -s <target> <linkname>       symlink    (new inode holding a path string)'),
+    L('open file descriptors', 'c-hdr'),
+    L('  open <p>   lsof   close <fd>    — an open fd keeps data alive after rm'),
+    L('the superblock / bookkeeping', 'c-hdr'),
+    L('  df [-i]   mount   find -inum <n>   fill <n>   clear'),
+    L('', ''),
+    L('`fill <n>` is a sim helper: it makes n empty files so you can exhaust the inode table.', 'c-dim'),
+    L('', ''),
+    L('Try a Scenario on the right — each one narrates what the kernel is doing.', 'c-dim'),
+  ],
+  note: 'Every command here maps to a real syscall: `ln` → `link()`/`symlink()`, `rm` → `unlink()`, `mv` → `rename()`, `open` → `open()`.'
+});
+
+CMDS.pwd = () => ({ lines: [L(cwdStr(), 'c-dir')], note: null });
+
+CMDS.cd = (a) => {
+  if (!a.length) { state.cwd = { fs: '/', parts: [] }; return { lines: [], note: null }; }
+  const r = resolve(a[0]);
+  if (r.err) return fail('cd', r.err);
+  const i = state.fss[r.fs].inodes[r.ino];
+  if (i.type !== 'dir') return fail('cd', `${a[0]}: Not a directory`);
+  state.cwd = { fs: r.fs, parts: r.parts };
+  return { lines: [], note: `Your shell remembers the **inode** of the working directory, not a string. \`cd\` walks names to an inode and remembers it.` };
+};
+
+function lsLine(fs, ino, name, o) {
+  const i = fs.inodes[ino];
+  const pre = o.i ? String(ino).padStart(4) + ' ' : '';
+  if (!o.l) {
+    const suffix = i.type === 'dir' ? '/' : i.type === 'symlink' ? ` -> ${i.target}` : '';
+    return { t: pre + name + suffix, c: i.type === 'dir' ? 'c-dir' : i.type === 'symlink' ? 'c-sym' : 'c-file', name, ino };
+  }
+  const links = String(nlinkOf(fs, ino)).padStart(3);
+  const sz = String(sizeOf(i)).padStart(4);
+  const blk = i.blocks.length ? `[${i.blocks.join(',')}]`.padStart(5) : '    —';
+  const arrow = i.type === 'symlink' ? ` -> ${i.target}` : '';
+  const mode = i.type === 'symlink' ? 'lrwxrwxrwx' : fmtMode(i.mode, i.type);
+  return {
+    t: `${pre}${mode} ${links} ${sz} ${blk} ${name}${arrow}`,
+    c: i.type === 'dir' ? 'c-dir' : i.type === 'symlink' ? 'c-sym' : 'c-file', name, ino
+  };
+}
+
+CMDS.ls = (a) => {
+  const args = []; let l = false, ic = false, all = false;
+  for (const x of a) {
+    if (x.startsWith('-') && !x.startsWith('--')) { for (const ch of x.slice(1)) { if (ch === 'l') l = true; else if (ch === 'i') ic = true; else if (ch === 'a') all = true; } }
+    else args.push(x);
+  }
+  const target = args.length ? args.join('/') : null;
+  const rootIno = walk(state.cwd.fs, state.cwd.parts, true, 0, '.');
+  if (rootIno.err) return fail('ls', rootIno.err);
+  let r = { fs: state.cwd.fs, ino: rootIno.ino };
+  if (target != null) { r = resolve(target); if (r.err) return fail('ls', r.err); }
+  const fs = state.fss[r.fs]; const inode = fs.inodes[r.ino];
+  const o = { l, i: ic };
+  if (inode.type !== 'dir') {
+    const nm = target.replace(/\/+$/, '').split('/').pop() || '/';
+    const line = lsLine(fs, r.ino, nm, o);
+    return { lines: [L(line.t, line.c)], focus: { fs: r.fs, ino: r.ino },
+      note: l ? `\`ls -l\` prints the **inode's** fields: the \`lnk\` column is \`i_nlink\`, the number of directory entries that point here. It is stored nowhere — the kernel counts names on demand. \`blocks\` is where the bytes live; \`—\` means the inode holds everything (a fast symlink).` : null };
+  }
+  const ents = inode.entries.filter(e => all || (e.name !== '.' && e.name !== '..'));
+  const lines = [];
+  if (l) {
+    const tot = ents.reduce((s, e) => s + (fs.inodes[e.ino] ? fs.inodes[e.ino].blocks.length : 0), 0);
+    lines.push(L('total ' + tot + ' block' + (tot === 1 ? '' : 's') + ` × ${BLK} B`, 'c-dim'));
+    lines.push(L((ic ? 'ino ' : '') + 'mode'.padEnd(10) + ' ' + 'lnk'.padStart(3) + ' ' + 'size'.padStart(4) + ' ' + 'blocks'.padStart(5) + ' name', 'c-dimmer'));
+  }
+  const rows = ents.map(e => lsLine(fs, e.ino, e.name, o));
+  if (l) rows.forEach(x => lines.push(L(x.t, x.c)));
+  else {
+    for (let k = 0; k < rows.length; k += 3) lines.push(L(rows.slice(k, k + 3).map(x => x.t.padEnd(30)).join('').trimEnd(), rows[k].c));
+    if (!rows.length) lines.push(L('(empty)', 'c-dim'));
+  }
+  return { lines, focus: { fs: r.fs, ino: r.ino }, note: null };
+};
+
+CMDS.tree = () => {
+  const lines = [L(cwdStr(), 'c-dir')];
+  const fsKey = state.cwd.fs, fs = state.fss[fsKey];
+  const root = walk(fsKey, state.cwd.parts, true, 0, '.');
+  (function rec(ino, prefix) {
+    const d = fs.inodes[ino];
+    const kids = d.entries.filter(e => e.name !== '.' && e.name !== '..');
+    kids.forEach((e, n) => {
+      const last = n === kids.length - 1;
+      const i = fs.inodes[e.ino];
+      const arrow = i.type === 'symlink' ? ` -> ${i.target}` : '';
+      lines.push(L(prefix + (last ? '└── ' : '├── ') + e.name + (i.type === 'dir' ? '/' : '') + arrow,
+                   i.type === 'dir' ? 'c-dir' : i.type === 'symlink' ? 'c-sym' : 'c-file'));
+      if (i.type === 'dir') rec(e.ino, prefix + (last ? '    ' : '│   '));
+    });
+  })(root.ino, '');
+  return { lines, note: 'Notice the directory tree is just a graph of inodes. Nothing here is "the" copy — names are edges.' };
+};
+
+CMDS.stat = (a) => {
+  let follow = false; const rest = [];
+  for (const x of a) { if (x === '-L') follow = true; else rest.push(x); }
+  if (!rest.length) return fail('stat', 'missing operand');
+  const r = resolve(rest.join('/'), follow);
+  if (r.err) return fail('stat', r.err);
+  const fs = state.fss[r.fs], i = fs.inodes[r.ino];
+  const kind = i.type === 'dir' ? 'directory' : i.type === 'symlink' ? 'symbolic link' : 'regular file';
+  const dev = fs.devnum;
+  const lines = [
+    L(`  File: ${rest.join('/')}${i.type === 'symlink' ? ` -> ${i.target}` : ''}`),
+    L(`  Inode: ${String(r.ino).padEnd(6)} Links: ${String(nlinkOf(fs, r.ino)).padEnd(4)} Type: ${kind}`, 'c-ino'),
+    L(`  Size: ${String(sizeOf(i)).padEnd(6)} Mode: 0${(i.mode & 0o777).toString(8).padStart(3, '0')}/${fmtMode(i.mode, i.type)}`),
+    L(`  Blocks: ${i.blocks.length ? `[${i.blocks.join(',')}]` : '(none)'}${i.type === 'symlink' ? '' : `  ${i.blocks.length * BLK} B on disk`}`),
+    L(`  Device: ${dev.toString(16)}h/${dev}d (/dev/${fs.dev})   Uid/Gid: 1000/1000`, 'c-dim'),
+    L(`  Modify: ${statTime(i.mtime)}   Change: ${hms(i.ctime)}`, 'c-dim'),
+  ];
+  if (i.type === 'symlink') {
+    const rr = resolve(rest.join('/'), true);
+    lines.push(L(`  · target string: "${i.target}"`, 'c-sym'));
+    lines.push(L(`  · resolves to:   ${rr.err ? rr.err : displayName(rr.fs, rr.ino) + '  (inode ' + rr.ino + ')'}`, rr.err ? 'c-err' : 'c-dim'));
+  }
+  const note = i.type === 'symlink'
+    ? 'Look at `Links: 1`. A symlink is a **real file** with its own inode; it is not counted in its target\'s link count. `Size` is the length of the *path string*, not the target.'
+    : i.type === 'dir'
+    ? 'A directory is a regular file whose data blocks hold `(name, inode)` pairs. `Links` = 2 + number of subdirectories, because `.` and the parent\'s entry and every child\'s `..` all point here.'
+    : '`Inode` is the number a name maps to. `Links` is how many names do. `Blocks` is where the bytes are. Three separate things, glued together.';
+  return { lines, focus: { fs: r.fs, ino: r.ino }, note };
+};
+
+CMDS.readlink = (a) => {
+  if (!a.length) return fail('readlink', 'missing operand');
+  const r = resolve(a.join('/'), false);
+  if (r.err) return fail('readlink', r.err);
+  const i = state.fss[r.fs].inodes[r.ino];
+  if (i.type !== 'symlink') return fail('readlink', `${a.join('/')}: invalid argument`);
+  return { lines: [L(i.target, 'c-sym')], focus: { fs: r.fs, ino: r.ino },
+    note: '`readlink` prints the raw **path string stored in the symlink inode**. It never opens the target — that is why it works on dangling links.' };
+};
+
+CMDS.file = (a) => {
+  if (!a.length) return fail('file', 'missing operand');
+  const raw = a.join('/');
+  const r0 = resolve(raw, false); if (r0.err) return fail('file', r0.err);
+  const i0 = state.fss[r0.fs].inodes[r0.ino];
+  if (i0.type === 'symlink') {
+    const r = resolve(raw, true);
+    return { lines: [L(`${raw}: symbolic link${r.err ? ' (dangling!)' : ''} -> ${i0.target}`, 'c-sym')],
+      focus: { fs: r0.fs, ino: r0.ino }, note: r.err ? 'The link itself exists; the **path inside it** does not. That is a dangling symlink.' : null };
+  }
+  const i = i0;
+  const desc = i.type === 'dir' ? 'directory' : `ASCII text, ${sizeOf(i)} bytes, ${i.blocks.length} block(s)`;
+  return { lines: [L(`${raw}: ${desc}`)], focus: { fs: r0.fs, ino: r0.ino }, note: null };
+};
+
+CMDS.cat = (a) => {
+  if (!a.length) return fail('cat', 'missing operand');
+  const lines = []; let focus = null;
+  for (const p of a) {
+    const r = resolve(p);
+    if (r.err) { lines.push(L(`cat: ${r.err}`, 'c-err')); continue; }
+    const i = state.fss[r.fs].inodes[r.ino];
+    if (i.type === 'dir') { lines.push(L(`cat: ${p}: Is a directory`, 'c-err')); continue; }
+    focus = { fs: r.fs, ino: r.ino };
+    (i.content || '').split('\n').forEach(t => lines.push(L(t)));
+  }
+  const syms = a.map(p => resolve(p, false)).filter(r => !r.err && state.fss[r.fs].inodes[r.ino].type === 'symlink');
+  const note = syms.length
+    ? '`cat` calls `open()`, which **follows** symlinks: the kernel reads the path string out of the symlink inode and resolves it again, from the root, component by component.'
+    : 'You just read bytes out of data blocks. The name you typed was only a lookup key — after `open()` returns a fd, the name is irrelevant.';
+  return { lines, focus, note };
+};
+
+CMDS.touch = (a) => {
+  const p = a.join('/'); if (!p) return fail('touch', 'missing operand');
+  const ex = resolve(p, false);
+  if (!ex.err) { const i = state.fss[ex.fs].inodes[ex.ino]; i.mtime = tick(); i.atime = tick();
+    return { lines: [], focus: { fs: ex.fs, ino: ex.ino },
+      note: '`touch` on an existing name does **not** allocate anything. It rewrites the inode\'s timestamps. Same inode, same blocks, same data.' }; }
+  const par = resolveParent(p); if (par.err) return fail('touch', par.err);
+  const fs = state.fss[par.fs];
+  const ni = mkIno(fs, 'file', 0o644);
+  if (ni == null) return fail('touch', `${p}: No space left on device (no free inodes)`);
+  ni.content = '';
+  fs.inodes[par.dirIno].entries.push({ name: par.name, ino: ni.ino });
+  syncBlocks(fs, fs.inodes[par.dirIno]); syncBlocks(fs, ni);
+  return { lines: [], focus: { fs: par.fs, ino: ni.ino }, touched: [ni.ino],
+    note: '`touch` on a **new** name is two separate allocations: ① a fresh inode (numbered, refcount 1, no data blocks yet) and ② one `(name, ino)` entry appended to the parent directory\'s data blocks. Zero bytes of content still costs an inode.' };
+};
+
+function writeRedirect(text, path, append) {
+  const r = resolve(path, true);
+  const fsKey = r.err ? resolveParent(path).fs : r.fs;
+  if (!r.err) {
+    const fs = state.fss[fsKey], i = fs.inodes[r.ino];
+    if (i.type === 'dir') return fail('redirect', `${path}: Is a directory`);
+    if (append) i.content = (i.content || '') + text; else i.content = text;
+    i.mtime = tick();
+    syncBlocks(fs, i);
+    const note = append
+      ? '`>>` opens with `O_APPEND`: same inode, content extended, so the kernel may have to allocate **more data blocks**. The inode number never changed.'
+      : '`>` opens with `O_TRUNC`: it keeps the **same inode** and throws the blocks away. Every hard link to it sees the new text. It does not delete-and-recreate — that distinction is why `sed -i` and `logrotate` behave so differently.';
+    return { lines: [], focus: { fs: r.fs, ino: r.ino }, touched: [r.ino], note };
+  }
+  const par = resolveParent(path); if (par.err) return fail('redirect', par.err);
+  const fs = state.fss[par.fs];
+  const ni = mkIno(fs, 'file', 0o644);
+  if (ni == null) return fail('redirect', `${path}: No space left on device (no free inodes)`);
+  ni.content = text; ni.mtime = tick();
+  fs.inodes[par.dirIno].entries.push({ name: par.name, ino: ni.ino });
+  syncBlocks(fs, fs.inodes[par.dirIno]); syncBlocks(fs, ni);
+  return { lines: [], focus: { fs: par.fs, ino: ni.ino }, touched: [ni.ino],
+    note: 'New name ⇒ new inode. The directory entry and the inode are created as two steps; a crash between them is what `fsck` cleans up.' };
+}
+
+CMDS.mkdir = (a) => {
+  const p = a.filter(x => !x.startsWith('-')); const mkp = a.includes('-p');
+  if (!p.length) return fail('mkdir', 'missing operand');
+  const path = p.join('/');
+  const ex = resolve(path, false);
+  if (!ex.err) return fail('mkdir', `${path}: File exists`);
+  let parts;
+  if (path.startsWith('/')) { const [, pp] = splitAbs(path); parts = pp; }
+  else parts = normParts(state.cwd.parts.concat(path.split('/')));
+  const fsKey = path.startsWith('/') ? splitAbs(path)[0] : state.cwd.fs;
+  const fs = state.fss[fsKey];
+  let cur = 2;
+  for (let i = 0; i < parts.length; i++) {
+    const e = findEntry(fs, cur, parts[i]);
+    if (e) {
+      const ni = fs.inodes[e.ino];
+      if (ni.type !== 'dir') return fail('mkdir', `${path}: Not a directory`);
+      cur = e.ino; continue;
+    }
+    if (!mkp && i !== parts.length - 1) return fail('mkdir', `${parts.slice(0, i + 1).join('/')}: No such file or directory`);
+    const d = mkIno(fs, 'dir', 0o755);
+    if (d == null) return fail('mkdir', `${path}: No space left on device (no free inodes)`);
+    d.entries = [{ name: '.', ino: d.ino }, { name: '..', ino: cur }];
+    fs.inodes[cur].entries.push({ name: parts[i], ino: d.ino });
+    syncBlocks(fs, fs.inodes[cur]); syncBlocks(fs, d);
+    cur = d.ino;
+  }
+  return { lines: [], focus: { fs: fsKey, ino: cur }, touched: [cur],
+    note: 'A new directory costs **one inode** and gains link count 2 immediately: its own `.` entry plus its entry in the parent. Add a subdirectory and it becomes 3, because the child\'s `..` points back up.' };
+};
+
+CMDS.rmdir = (a) => {
+  if (!a.length) return fail('rmdir', 'missing operand');
+  const p = a.join('/');
+  const par = resolveParent(p, false); if (par.err) return fail('rmdir', par.err);
+  const fs = state.fss[par.fs];
+  const e = findEntry(fs, par.dirIno, par.name);
+  if (!e) return fail('rmdir', `${p}: No such file or directory`);
+  const i = fs.inodes[e.ino];
+  if (i.type !== 'dir') return fail('rmdir', `${p}: Not a directory`);
+  const kids = i.entries.filter(x => x.name !== '.' && x.name !== '..');
+  if (kids.length) return fail('rmdir', `${p}: Directory not empty`);
+  dropEntry(fs, par.dirIno, par.name);
+  freeInode(fs, e.ino);
+  return { lines: [], note: '`rmdir` refuses unless the directory\'s data blocks hold nothing but `.` and `..`. That check is a scan of the directory\'s own contents.' };
+};
+
+CMDS.rm = (a) => {
+  const rec = a.some(x => x === '-r' || x === '-rf' || x === '-fr');
+  const paths = a.filter(x => !x.startsWith('-'));
+  if (!paths.length) return fail('rm', 'missing operand');
+  const lines = []; let note = null; let focus = null; const touched = [];
+  for (const p of paths) {
+    const par = resolveParent(p, false);
+    if (par.err) { lines.push(L(`rm: cannot remove '${p}': No such file or directory`, 'c-err')); continue; }
+    const fs = state.fss[par.fs];
+    const e = findEntry(fs, par.dirIno, par.name);
+    if (!e) { lines.push(L(`rm: cannot remove '${p}': No such file or directory`, 'c-err')); continue; }
+    const i = fs.inodes[e.ino];
+    if (i.type === 'dir') {
+      if (!rec) { lines.push(L(`rm: cannot remove '${p}': Is a directory`, 'c-err')); continue; }
+      (function wipe(ino) {
+        const d = fs.inodes[ino];
+        if (!d) return;
+        for (const x of d.entries.slice()) {
+          if (x.name === '.' || x.name === '..') continue;
+          const ci = fs.inodes[x.ino];
+          if (!ci) { d.entries.splice(d.entries.indexOf(x), 1); continue; }
+          if (ci.type === 'dir') {
+            wipe(x.ino);
+            dropEntry(fs, ino, x.name);
+            if (fs.inodes[x.ino]) freeInode(fs, x.ino);
+          } else {
+            dropEntry(fs, ino, x.name);
+          }
+          touched.push(x.ino);
+        }
+        d.entries = d.entries.filter(x => x.name === '.' || x.name === '..');
+        syncBlocks(fs, d);
+      })(e.ino);
+      dropEntry(fs, par.dirIno, par.name);
+      if (fs.inodes[e.ino]) freeInode(fs, e.ino);
+      touched.push(e.ino);
+      note = '`rm -r` is a depth-first loop of `unlink()`. There is no "delete directory" syscall — only delete-a-name, repeated. A subdirectory can only be unlinked after its own contents are gone, which is why the walk is post-order.';
+      continue;
+    }
+    const wasSym = i.type === 'symlink';
+    const ino = e.ino;
+    const before = nlinkOf(fs, ino);
+    dropEntry(fs, par.dirIno, par.name);
+    touched.push(ino);
+    focus = { fs: par.fs, ino };
+    const alive = fs.inodes[ino];
+    if (wasSym) {
+      note = 'Deleting a symlink removes **the link**, never the target. The symlink is its own inode; `unlink()` does not resolve the path inside it. This is why `rm symlink` is always safe.';
+    } else if (alive && alive.openFds > 0) {
+      lines.push(L(`  (i_nlink is now 0, but ${alive.openFds} open fd still holds it — blocks NOT freed)`, 'c-warn'));
+      note = 'This is the big one. `rm` unlinked the last name, so the inode is unreachable by path — but a process still has it open, so the kernel **cannot** free the blocks. `df` keeps showing the space used until the fd closes. Classic: a log rotator deletes a file and the disk never frees.';
+    } else if (before > 1) {
+      lines.push(L(`  (i_nlink ${before} → ${before - 1}; data kept)`, 'c-dim'));
+      note = '`rm` decremented the link count and stopped. Nothing was deleted: the bytes, the inode, and every other name are untouched. `rm` is `unlink()` — it removes a **name**.';
+    } else {
+      note = 'Last name gone and nothing had it open, so the kernel freed the inode and returned every data block to the free list. The bytes are still on the platter — which is exactly why deleted files are recoverable.';
+    }
+  }
+  return { lines, note, focus, touched };
+};
+
+CMDS.ln = (a) => {
+  const sym = a.includes('-s');
+  const rest = a.filter(x => !x.startsWith('-'));
+  if (rest.length < 2) return fail('ln', 'missing file operand');
+  const [target, linkName] = rest;
+  const par = resolveParent(linkName); if (par.err) return fail('ln', par.err);
+  const pfs = state.fss[par.fs];
+  if (findEntry(pfs, par.dirIno, par.name)) return fail('ln', `${linkName}: File exists`);
+
+  if (sym) {
+    const ni = mkIno(pfs, 'symlink', 0o777);
+    if (ni == null) return fail('ln', `${linkName}: No space left on device (no free inodes)`);
+    ni.target = target; ni.mtime = tick();
+    pfs.inodes[par.dirIno].entries.push({ name: par.name, ino: ni.ino });
+    syncBlocks(pfs, pfs.inodes[par.dirIno]); syncBlocks(pfs, ni);
+    const t = resolve(target, true);
+    const note = `A symlink costs a **whole new inode** whose data is just the string \`${target}\`. Targets ≤${FAST_SYMLINK_MAX} bytes are stored inside the inode itself (a "fast symlink", 0 data blocks) — longer ones spill into a block.
+The target's link count did **not** change: symlinks are not counted. That is precisely why you can delete a target and leave the link behind, dangling.`;
+    return { lines: [], focus: { fs: par.fs, ino: ni.ino }, touched: [ni.ino],
+      note, warn: t.err ? `Heads up: \`${target}\` does not resolve right now, so this link is already dangling. \`ln -s\` never checks — it just stores text.` : null };
+  }
+
+  const t = resolve(target, true);
+  if (t.err) return fail('ln', `${target}: No such file or directory`);
+  const ti = state.fss[t.fs].inodes[t.ino];
+  if (ti.type === 'dir') return fail('ln', `${target}: hard link not allowed for directory`);
+  if (t.fs !== par.fs) return fail('ln', `${linkName}: Invalid cross-device link`);
+  pfs.inodes[par.dirIno].entries.push({ name: par.name, ino: t.ino });
+  syncBlocks(pfs, pfs.inodes[par.dirIno]);
+  const n = nlinkOf(pfs, t.ino);
+  return { lines: [], focus: { fs: par.fs, ino: t.ino }, touched: [t.ino],
+    note: `A hard link costs **zero inodes and zero blocks**. It is one extra row in a directory's table pointing at the inode that already exists. \`i_nlink\` is now ${n}.
+There is no "original" file: all ${n} names are peers, created in no particular order. \`ls\` cannot tell you which one came first — the information does not exist.` };
+};
+
+CMDS.mv = (a) => {
+  const rest = a.filter(x => !x.startsWith('-'));
+  if (rest.length < 2) return fail('mv', 'missing file operand');
+  const [src, dst] = rest;
+  const s = resolve(src, false); if (s.err) return fail('mv', s.err);
+  const spar = resolveParent(src, false); if (spar.err) return fail('mv', `${src}: cannot move a filesystem root`);
+  const par = resolveParent(dst); if (par.err) return fail('mv', par.err);
+  const sfs = state.fss[s.fs], dfs = state.fss[par.fs];
+  const se = findEntry(sfs, spar.dirIno, spar.name);
+  if (!se) return fail('mv', s.err);
+  const sameFs = s.fs === par.fs;
+  const oldName = se.name, ino = se.ino;
+  if (par.dirIno === sfs.inodes[spar.dirIno].ino && par.name === oldName) return { lines: [], note: '`mv a a` is a no-op — `rename()` happily rewrites the same entry.' };
+  const existing = findEntry(dfs, par.dirIno, par.name);
+  if (existing) {
+    const ei = dfs.inodes[existing.ino];
+    if (ei.type === 'dir') return fail('mv', `${dst}: Is a directory`);
+    dropEntry(dfs, par.dirIno, par.name);
+  }
+  if (sameFs) {
+    /* rename() is atomic: the new name exists before the old one goes, so the
+       inode is never momentarily unreferenced. Order matters here. */
+    dfs.inodes[par.dirIno].entries.push({ name: par.name, ino });
+    syncBlocks(dfs, dfs.inodes[par.dirIno]);
+    dropEntry(sfs, spar.dirIno, oldName);
+    return { lines: [], focus: { fs: par.fs, ino }, touched: [ino],
+      note: '`mv` inside one filesystem is `rename()`: it edits **two directory entries** and touches no data at all. Same inode, same blocks, same timestamps. Renaming a 40 GB file is as cheap as renaming a 10-byte one — and it is atomic, because a directory entry is written in one go.' };
+  }
+  const ni = mkIno(dfs, sfs.inodes[ino].type, sfs.inodes[ino].mode);
+  if (ni == null) return fail('mv', `${dst}: No space left on device (no free inodes)`);
+  if (ni.type === 'file') ni.content = sfs.inodes[ino].content;
+  if (ni.type === 'symlink') ni.target = sfs.inodes[ino].target;
+  dfs.inodes[par.dirIno].entries.push({ name: par.name, ino: ni.ino });
+  syncBlocks(dfs, dfs.inodes[par.dirIno]); syncBlocks(dfs, ni);
+  dropEntry(sfs, spar.dirIno, oldName);
+  return { lines: [L('  (cross-device: copied to a new inode on ' + dfs.dev + ', old inode freed)', 'c-dim')], focus: { fs: par.fs, ino: ni.ino },
+    note: 'Across filesystems `mv` cannot rename — it must **copy then unlink**, so you get a brand-new inode on the destination and the old one is freed. Hard links do not survive it, and it is not atomic.' };
+};
+
+CMDS.cp = (a) => {
+  const rest = a.filter(x => !x.startsWith('-'));
+  if (rest.length < 2) return fail('cp', 'missing file operand');
+  const [src, dst] = rest;
+  const s = resolve(src); if (s.err) return fail('cp', s.err);
+  const par = resolveParent(dst); if (par.err) return fail('cp', par.err);
+  const sfs = state.fss[s.fs], dfs = state.fss[par.fs];
+  const si = sfs.inodes[s.ino];
+  if (si.type === 'dir') return fail('cp', `${src}: is a directory (not supported in this sim)`);
+  if (findEntry(dfs, par.dirIno, par.name)) return fail('cp', `${dst}: File exists`);
+  const ni = mkIno(dfs, 'file', si.mode);
+  if (ni == null) return fail('cp', `${dst}: No space left on device (no free inodes)`);
+  ni.content = si.content; ni.mtime = tick();
+  dfs.inodes[par.dirIno].entries.push({ name: par.name, ino: ni.ino });
+  syncBlocks(dfs, dfs.inodes[par.dirIno]); syncBlocks(dfs, ni);
+  return { lines: [], focus: { fs: par.fs, ino: ni.ino }, touched: [ni.ino],
+    note: '`cp` is the opposite of `ln`: a **new inode** and **new data blocks** with a copy of the bytes. Two independent files that merely happen to contain the same text. Editing one leaves the other alone — compare that with a hard link, where there is only one copy of the bytes.' };
+};
+
+CMDS.chmod = (a) => {
+  if (a.length < 2) return fail('chmod', 'missing operand');
+  const p = a.slice(1).join('/');
+  const r = resolve(p, false); if (r.err) return fail('chmod', r.err);
+  const i = state.fss[r.fs].inodes[r.ino];
+  let m;
+  if (/^[0-7]{3,4}$/.test(a[0])) m = parseInt(a[0], 8) & 0o777;
+  else { m = i.mode & 0o777;
+    for (const clause of a[0].split(',')) {
+      const mm = clause.match(/^([ugoa]*)([+-=])([rwx]+)$/); if (!mm) return fail('chmod', `invalid mode: '${a[0]}'`);
+      const val = [...mm[3]].reduce((s, c) => s + ({ r: 4, w: 2, x: 1 }[c] || 0), 0);
+      const who = mm[1] === 'a' || mm[1] === '' ? 0b111 : (mm[1].includes('u') ? 0b100 : 0) | (mm[1].includes('g') ? 0b010 : 0) | (mm[1].includes('o') ? 0b001 : 0);
+      for (let g = 0; g < 3; g++) if ((who >> g) & 1) {
+        if (mm[2] === '+') m |= val << (g * 3);
+        else if (mm[2] === '-') m &= ~(val << (g * 3));
+        else { m &= ~(0b111 << (g * 3)); m |= val << (g * 3); }
+      }
+    }
+  }
+  i.mode = m; i.ctime = tick();
+  return { lines: [], focus: { fs: r.fs, ino: r.ino }, touched: [r.ino],
+    note: '`chmod` writes to the **inode**, so it changes every hard link at once — they are the same file. Note it does not bump `mtime`: permissions are metadata, not content. Symlink modes are ignored; the kernel uses the target\'s.' };
+};
+
+CMDS.df = (a) => {
+  const inodes = a.includes('-i');
+  const cols = (h1, h2, rows) => [L('Filesystem'.padEnd(15) + h1.padStart(7) + h2.padStart(6) + 'Free'.padStart(6) + 'Use%'.padStart(6) + ' On', 'c-dim')]
+    .concat(rows);
+  const lines = [];
+  if (inodes) {
+    const rows = mounts().map(k => {
+      const fs = state.fss[k], used = Object.keys(fs.inodes).length;
+      return L(`/dev/${fs.dev}`.padEnd(15) + String(MAX_INODES).padStart(7) + String(used).padStart(6) +
+               String(MAX_INODES - used).padStart(6) + (Math.round(used / MAX_INODES * 100) + '%').padStart(6) + ' ' + k);
+    });
+    lines.push(...cols('Inodes', 'IUsed', rows));
+    lines.push(L('  (each file, directory and symlink costs one inode, whether it has data or not)', 'c-dim'));
+  } else {
+    const rows = mounts().map(k => {
+      const fs = state.fss[k], used = Object.keys(fs.blocks).length;
+      return L(`/dev/${fs.dev}`.padEnd(15) + String(MAX_BLOCKS).padStart(7) + String(used).padStart(6) +
+               String(MAX_BLOCKS - used).padStart(6) + (Math.round(used / MAX_BLOCKS * 100) + '%').padStart(6) + ' ' + k);
+    });
+    lines.push(...cols('Blocks', 'Used', rows));
+    lines.push(L(`  (block size ${BLK} B in this sim, 4096 B on a real ext4)`, 'c-dim'));
+  }
+  return { lines, note: 'Two independent budgets. A filesystem can be full of **inodes** while its data blocks are nearly empty — thousands of tiny files do that, and `df` without `-i` will lie to you about being "full".' };
+};
+
+CMDS.mount = () => ({
+  lines: [L('Filesystem     Type Inodes Blocks On', 'c-dim')]
+    .concat(mounts().map(k => {
+      const fs = state.fss[k];
+      return L(`/dev/${fs.dev}`.padEnd(15) + 'ext4'.padStart(6) + String(MAX_INODES).padStart(7) + String(MAX_BLOCKS).padStart(7) + ' ' + k);
+    }))
+    .concat([L('', ''),
+             L('Two separate filesystems, each with its own inode table.', 'c-warn'),
+             L('Hard links cannot cross them (a directory entry stores a bare inode number); symlinks can,', 'c-dim'),
+             L('because they store a path that gets resolved from scratch.', 'c-dim')]),
+  note: 'Each filesystem has its **own inode table**. Inode 13 on `/` and inode 13 on `/data` are completely unrelated files — which is exactly why a hard link (a bare inode number inside a directory entry) cannot point across a filesystem boundary.'
+});
+
+CMDS.open = (a) => {
+  if (!a.length) return fail('open', 'missing operand');
+  const r = resolve(a.join('/')); if (r.err) return fail('open', r.err);
+  const i = state.fss[r.fs].inodes[r.ino];
+  if (i.type === 'dir') return fail('open', `${a.join('/')}: Is a directory`);
+  const fd = state.nextFd++;
+  state.fds.push({ fd, fs: r.fs, ino: r.ino, path: a.join('/') });
+  i.openFds++; i.atime = tick();
+  return { lines: [L(`fd ${fd} -> ${displayName(r.fs, r.ino)} (inode ${r.ino})`, 'c-ok')], focus: { fs: r.fs, ino: r.ino },
+    note: '`open()` returned a **file descriptor**: a slot in this process\'s table holding a pointer to the open-file description, which points at the inode. From here on the name is gone from the picture. That fd is what keeps an unlinked file alive.' };
+};
+
+CMDS.close = (a) => {
+  const f = a.length && !isNaN(parseInt(a[0], 10))
+    ? state.fds.find(x => x.fd === parseInt(a[0], 10))
+    : state.fds[state.fds.length - 1];
+  if (!f) return fail('close', `bad file descriptor: ${a[0]}`);
+  state.fds = state.fds.filter(x => x.fd !== f.fd);
+  const i = state.fss[f.fs].inodes[f.ino];
+  let note = 'Closed.';
+  if (i) { i.openFds = Math.max(0, i.openFds - 1);
+    if (i.openFds === 0 && nlinkOf(state.fss[f.fs], f.ino) === 0) { freeInode(state.fss[f.fs], f.ino);
+      note = 'The last fd closed, the link count was already 0 — **now** the kernel frees the inode and its blocks. Space that `rm` appeared not to give back is released at this instant.'; } }
+  return { lines: [], note };
+};
+
+CMDS.lsof = () => {
+  if (!state.fds.length) return { lines: [L('no open file descriptors', 'c-dim')], note: null };
+  const lines = [L('COMMAND   PID FD   TYPE  INODE  NAME', 'c-dim')];
+  for (const f of state.fds) {
+    const i = state.fss[f.fs].inodes[f.ino];
+    if (!i) continue;
+    const nl = nlinkOf(state.fss[f.fs], f.ino);
+    lines.push(L(`shell    4211 ${String(f.fd).padStart(2)}  REG  ${String(f.ino).padStart(5)}  ${displayName(f.fs, f.ino)}${nl === 0 ? '  (deleted)' : ''}`, nl === 0 ? 'c-err' : ''));
+  }
+  return { lines, note: 'This is what `lsof +L1` or `ls -l /proc/<pid>/fd` shows you: files that have **no name** but still occupy disk. The only way to reclaim them is to close the descriptor.' };
+};
+
+CMDS.find = (a) => {
+  const ix = a.indexOf('-inum');
+  if (ix < 0) return fail('find', 'this sim supports: find -inum <n>');
+  const want = parseInt(a[ix + 1], 10);
+  const lines = [];
+  for (const k of mounts()) {
+    const fs = state.fss[k];
+    if (!fs.inodes[want]) continue;
+    for (const j in fs.inodes) {
+      const d = fs.inodes[j];
+      if (d.type !== 'dir') continue;
+      for (const e of d.entries) if (e.ino === want && e.name !== '.' && e.name !== '..') lines.push(L(`${pathOf(k, +j)}/${e.name}`, 'c-file'));
+    }
+  }
+  if (!lines.length) return { lines: [L(`no names found for inode ${want}`, 'c-dim')], note: null };
+  return { lines, focus: { fs: mounts().find(k => state.fss[k].inodes[want]), ino: want },
+    note: 'The only way from an inode back to a name is to **scan every directory** — there is no reverse index. This is why `find -inum` is slow, and why the filename is not stored in the inode.' };
+};
+
+CMDS.clear = () => { $('#term').innerHTML = ''; return null; };
+/* ------------------------------------------------------------ rendering */
+const canvas = $('#canvas'), svg = $('#wires');
+const selFS = () => $('#fsel').value;
+const wantFS = k => selFS() === 'all' || selFS() === k;
+
+function reachableDirs(fs) {
+  const seen = new Set([2]); const q = [2]; const order = [];
+  while (q.length) {
+    const ino = q.shift(); order.push(ino);
+    const d = fs.inodes[ino]; if (!d || d.type !== 'dir') continue;
+    for (const e of d.entries) {
+      if (e.name === '.' || e.name === '..') continue;
+      const c = fs.inodes[e.ino];
+      if (c && c.type === 'dir' && !seen.has(e.ino)) { seen.add(e.ino); q.push(e.ino); }
+    }
+  }
+  return order;
+}
+
+function highlightSets() {
+  const f = state.focus || state.hover;
+  const inos = new Set(), blocks = new Set(), entries = new Set(), syms = new Set();
+  if (!f) return { inos, blocks, entries, syms };
+  const addIno = (fs, ino) => {
+    const key = `${fs}|${ino}`;
+    if (inos.has(key)) return;
+    const i = state.fss[fs] && state.fss[fs].inodes[ino]; if (!i) return;
+    inos.add(key);
+    i.blocks.forEach(b => blocks.add(`${fs}|${b}`));
+    const fsx = state.fss[fs];
+    for (const j in fsx.inodes) {
+      const d = fsx.inodes[j]; if (d.type !== 'dir') continue;
+      d.entries.forEach((e, idx) => { if (e.ino === ino) entries.add(`${fs}|${j}|${idx}`); });
+    }
+    if (i.type === 'symlink') {
+      const nm = findNameEntry(fsx, ino);
+      const base = nm ? pathOf(fs, nm.dirIno) : fs;
+      const rr = resolveFrom(base, i.target);
+      if (rr && !rr.err) { addIno(rr.fs, rr.ino); syms.add(key); }
+    }
+  };
+  addIno(f.fs, f.ino);
+  // reverse edges: symlinks that resolve to the focused inode
+  for (const k of mounts()) {
+    const fs = state.fss[k];
+    for (const j in fs.inodes) {
+      const i = fs.inodes[j];
+      if (i.type !== 'symlink') continue;
+      const nm = findNameEntry(fs, +j);
+      const base = nm ? pathOf(k, nm.dirIno) : k;
+      const rr = resolveFrom(base, i.target);
+      if (rr && !rr.err && rr.fs === f.fs && rr.ino === f.ino) addIno(k, +j);
+    }
+  }
+  return { inos, blocks, entries, syms };
+}
+function resolveFrom(dirPath, target) {
+  const save = state.cwd;
+  const [k, p] = splitAbs(dirPath.startsWith('/') ? dirPath : '/' + dirPath);
+  state.cwd = { fs: k, parts: p };
+  const r = resolve(target, true);
+  state.cwd = save;
+  return r;
+}
+
+function render() {
+  renderStats();
+  renderDirs();
+  renderInodes();
+  renderBlocks();
+  drawWires();
+  $('#cwdlbl').textContent = `student@linux:${cwdStr()}`;
+  $('#ps1').innerHTML = `<span class="c-ok">student@linux</span>:<span class="p">${esc(cwdStr())}</span>$`;
+}
+
+function renderStats() {
+  /* Show the *worst* filesystem, not the average: a filesystem can be 100% out
+     of inodes while the other one is nearly empty, and an average would hide that. */
+  const set = (id, pick) => {
+    let best = null;
+    for (const k of mounts()) {
+      const o = pick(state.fss[k]);
+      if (!best || o.used / o.cap > best.used / best.cap) best = o;
+    }
+    const g = $(id);
+    g.querySelector('.bar i').style.width = Math.min(100, best.used / best.cap * 100) + '%';
+    g.querySelector('.v').textContent = `${best.dev} ${best.used}/${best.cap}`;
+    g.classList.toggle('hot', best.used / best.cap > 0.8);
+  };
+  set('#g-ino', fs => ({ dev: fs.dev, used: Object.keys(fs.inodes).length, cap: MAX_INODES }));
+  set('#g-blk', fs => ({ dev: fs.dev, used: Object.keys(fs.blocks).length, cap: MAX_BLOCKS }));
+}
+
+function renderDirs() {
+  const col = $('#col-dirs');
+  const H = highlightSets();
+  col.innerHTML = '<h2>① Directories — name → inode maps</h2>';
+  const showHidden = $('#opt-hidden').checked;
+  let any = false;
+  for (const k of mounts()) {
+    if (!wantFS(k)) continue;
+    const fs = state.fss[k];
+    const dirs = reachableDirs(fs);
+    if (!dirs.length) continue;
+    any = true;
+    const hd = document.createElement('div');
+    hd.className = 'fshead';
+    hd.textContent = `/dev/${fs.dev} · ${k}`;
+    col.appendChild(hd);
+    for (const ino of dirs) {
+      const d = fs.inodes[ino];
+      const card = document.createElement('div');
+      card.className = 'card' + (state.focus && state.focus.fs === k && state.focus.ino === ino ? ' focus' : '');
+      const ents = d.entries.map((e, idx) => ({ e, idx })).filter(x => showHidden || (x.e.name !== '.' && x.e.name !== '..'));
+      card.innerHTML = `<div class="ch"><span class="nm">${esc(pathOf(k, ino))}</span>
+        <span class="meta">ino ${ino} · links ${nlinkOf(fs, ino)} · ${d.blocks.length} blk</span></div>`;
+      if (!ents.length) card.insertAdjacentHTML('beforeend', '<div class="empty">no entries</div>');
+      for (const { e, idx } of ents) {
+        const ci = fs.inodes[e.ino];
+        if (!ci) continue;
+        const row = document.createElement('div');
+        const key = `${k}|${ino}|${idx}`;
+        row.className = `row t-${ci.type === 'dir' ? 'dir' : ci.type === 'symlink' ? 'sym' : 'file'}` +
+                        (H.entries.has(key) ? ' hl' : '');
+        row.dataset.e = key; row.dataset.ino = e.ino; row.dataset.fs = k;
+        const arrow = ci.type === 'symlink' ? ` <span style="color:var(--dimmer)">→</span> <span class="t-sym" style="color:var(--sym)">${esc(ci.target)}</span>` : '';
+        row.innerHTML = `<span class="ic">${iconOf(ci.type)}</span><span class="nm">${esc(e.name)}${arrow}</span>` +
+                        `<span class="ino">${e.ino}</span><span class="sz">${sizeOf(ci)}B</span>`;
+        card.appendChild(row);
+      }
+      col.appendChild(card);
+    }
+  }
+  if (!any) col.insertAdjacentHTML('beforeend', '<div class="empty">nothing on this filesystem</div>');
+}
+
+function renderInodes() {
+  const col = $('#col-inodes');
+  const H = highlightSets();
+  col.innerHTML = '<h2>② Inode table — metadata + block pointers</h2>';
+  for (const k of mounts()) {
+    if (!wantFS(k)) continue;
+    const fs = state.fss[k];
+    const box = document.createElement('div');
+    box.className = 'itab';
+    box.innerHTML = `<div class="ihead"><span>ino</span><span>t</span><span>lnk</span><span>mode · blocks · payload</span></div>`;
+    const keys = Object.keys(fs.inodes).map(Number).sort((a, b) => a - b);
+    for (const ino of keys) {
+      const i = fs.inodes[ino];
+      const nl = nlinkOf(fs, ino);
+      const key = `${k}|${ino}`;
+      const row = document.createElement('div');
+      row.className = 'irow t-' + (i.type === 'dir' ? 'dir' : i.type === 'symlink' ? 'sym' : 'file') +
+                      (nl === 0 ? ' t-orphan' : '') + (H.inos.has(key) ? ' hl' : '');
+      row.dataset.i = key;
+      row.title = `inode ${ino} · ${i.type} · ${nl} link(s) · ${sizeOf(i)} bytes · blocks [${i.blocks.join(',')}]`;
+      // badges go BEFORE the payload so the ellipsized preview is what gets clipped, never a badge
+      const badges =
+        (i.openFds ? `<span class="badge b-open">fd×${i.openFds}</span>` : '') +
+        (nl === 0 ? `<span class="badge b-orphan">unlinked</span>` : '') +
+        (i.type === 'symlink' && i.blocks.length === 0 ? `<span class="badge b-fast">fast</span>` : '');
+      let info;
+      if (i.type === 'file') info = `<span style="color:var(--dimmer)">${fmtMode(i.mode, 'file')}</span> [${i.blocks.join(',') || '—'}]${badges} ` +
+        `<span style="color:#8fa7bd">${esc(JSON.stringify((i.content || '').slice(0, 14)))}</span>`;
+      else if (i.type === 'dir') info = `<span style="color:var(--dimmer)">${fmtMode(i.mode, 'dir')}</span> [${i.blocks.join(',') || '—'}]${badges} ` +
+        `<span style="color:var(--dim)">${i.entries.length} ent</span>`;
+      else info = `<span style="color:var(--dimmer)">lrwxrwxrwx</span> [${i.blocks.join(',') || '—'}]${badges} <span class="tgt">${esc(JSON.stringify(i.target.slice(0, 16)))}</span>`;
+      row.innerHTML = `<span class="n">${ino}</span><span class="ty">${typeChar(i.type)}</span>` +
+                      `<span class="nl">${nl}</span><span class="info">${info}</span>`;
+      box.appendChild(row);
+    }
+    col.appendChild(box);
+    const free = MAX_INODES - keys.length;
+    col.insertAdjacentHTML('beforeend', `<div class="empty">${free} free inodes · cap ${MAX_INODES}</div>`);
+  }
+}
+
+function renderBlocks() {
+  const col = $('#col-blocks');
+  const H = highlightSets();
+  col.innerHTML = '<h2>③ Data blocks</h2>';
+  for (const k of mounts()) {
+    if (!wantFS(k)) continue;
+    const fs = state.fss[k];
+    const ids = Object.keys(fs.blocks).map(Number).sort((a, b) => a - b);
+    const grid = document.createElement('div');
+    grid.className = 'blkgrid';
+    for (const id of ids) {
+      const b = fs.blocks[id];
+      const owner = fs.inodes[b.owner];
+      const div = document.createElement('div');
+      div.className = 'blk' + (H.blocks.has(`${k}|${id}`) ? ' hl' : '');
+      div.dataset.b = `${k}|${id}`;
+      const idx = owner ? owner.blocks.indexOf(id) : 0;
+      const body = owner ? blockPayload(fs, owner, idx) : '';
+      let html;
+      if (owner && owner.type === 'dir') {
+        html = esc(body).split(' ').map(x => {
+          const m = x.match(/^(.*):(\d+)$/);
+          return m ? `<span class="ent">${esc(m[1])}</span><span class="ar">:</span><span style="color:var(--ino)">${m[2]}</span>` : esc(x);
+        }).join(' ');
+      } else if (owner && owner.type === 'symlink') html = `<span class="ti">${esc(body)}</span>`;
+      else html = esc(body).replace(/\n/g, '⏎');
+      div.innerHTML = `<div class="bh"><span>blk ${id}</span><span style="color:var(--dimmer)">ino ${b.owner}</span></div><div class="bd">${html || '<span style="color:var(--dimmer)">(empty)</span>'}</div>`;
+      grid.appendChild(div);
+    }
+    col.appendChild(grid);
+    if (!ids.length) col.insertAdjacentHTML('beforeend', '<div class="empty">no data blocks allocated</div>');
+    const free = MAX_BLOCKS - ids.length;
+    col.insertAdjacentHTML('beforeend', `<div class="empty">${free} free blocks × ${BLK} B</div>`);
+  }
+}
+
+/* ---------------------------------------------------------------- wires */
+function drawWires() {
+  Array.from(svg.children).forEach(c => { if (c.tagName.toLowerCase() === 'path') c.remove(); });
+  const c = canvas.getBoundingClientRect();
+  if (c.width === 0) return;
+  svg.setAttribute('width', canvas.scrollWidth);
+  svg.setAttribute('height', canvas.scrollHeight);
+  const H = highlightSets();
+  const all = $('#opt-wires').checked;
+  const paths = [];
+  const edge = (a, b, kind, hot) => { if (a && b) paths.push({ a, b, kind, hot }); };
+
+  if (all) {
+    for (const k of mounts()) {
+      if (!wantFS(k)) continue;
+      const fs = state.fss[k];
+      for (const j in fs.inodes) {
+        const d = fs.inodes[j]; if (d.type !== 'dir') continue;
+        d.entries.forEach((e, idx) => {
+          if (!$('#opt-hidden').checked && (e.name === '.' || e.name === '..')) return;
+          edge(canvas.querySelector(`[data-e="${k}|${j}|${idx}"]`), canvas.querySelector(`[data-i="${k}|${e.ino}"]`),
+               'w-hard', H.entries.has(`${k}|${j}|${idx}`));
+        });
+      }
+      for (const j in fs.inodes) {
+        const i = fs.inodes[j];
+        i.blocks.forEach(b => edge(canvas.querySelector(`[data-i="${k}|${j}"]`), canvas.querySelector(`[data-b="${k}|${b}"]`),
+                                   'w-data', H.blocks.has(`${k}|${b}`)));
+      }
+    }
+  }
+  // symlink resolution edges are always drawn (they are the interesting ones)
+  for (const k of mounts()) {
+    if (!wantFS(k)) continue;
+    const fs = state.fss[k];
+    for (const j in fs.inodes) {
+      const i = fs.inodes[j]; if (i.type !== 'symlink') continue;
+      const nm = findNameEntry(fs, +j);
+      const base = nm ? pathOf(k, nm.dirIno) : k;
+      const rr = resolveFrom(base, i.target);
+      const from = canvas.querySelector(`[data-i="${k}|${j}"]`);
+      if (!rr.err) edge(from, canvas.querySelector(`[data-i="${rr.fs}|${rr.ino}"]`), 'w-sym', H.inos.has(`${k}|${j}`));
+    }
+  }
+  const frag = document.createDocumentFragment();
+  const mk = (d, cls, marker) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    el.setAttribute('d', d);
+    el.setAttribute('class', cls);
+    if (marker) el.setAttribute('marker-end', marker);
+    frag.appendChild(el);
+  };
+  for (const p of paths) {
+    const ra = p.a.getBoundingClientRect(), rb = p.b.getBoundingClientRect();
+    const x1 = ra.right - c.left, y1 = ra.top - c.top + ra.height / 2;
+    const x2 = rb.left - c.left, y2 = rb.top - c.top + rb.height / 2;
+    let d;
+    if (Math.abs(x1 - x2) < 40) {
+      const ax = ra.right - c.left, bx = rb.right - c.left;
+      const bulge = Math.max(ax, bx) + 34 + Math.min(70, Math.abs(y1 - y2) * 0.18);
+      d = `M${ax},${y1} C${bulge},${y1} ${bulge},${y2} ${bx},${y2}`;
+    } else {
+      const mx = (x1 + x2) / 2;
+      d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 5},${y2}`;
+    }
+    const marker = `url(#ah-${p.kind.slice(2)})`;
+    if (p.hot) mk(d, 'casing', null);          // dark backing so hot wires stay legible over text
+    mk(d, p.kind + (p.hot ? ' hot' : ''), marker);
+  }
+  svg.appendChild(frag);
+}
+/* teaching helper: create N empty files fast, to exhaust the inode table */
+CMDS.fill = (a) => {
+  const n = Math.min(parseInt(a[0], 10) || 10, 60);
+  const fs = state.fss[state.cwd.fs];
+  const dirIno = walk(state.cwd.fs, state.cwd.parts, true, 0, '.');
+  if (dirIno.err) return fail('fill', dirIno.err);
+  let made = 0, stopped = false;
+  for (let i = 1; i <= n; i++) {
+    const name = (a[1] || 'junk') + i + '.tmp';
+    if (findEntry(fs, dirIno.ino, name)) continue;
+    const ni = mkIno(fs, 'file', 0o644);
+    if (ni == null) { stopped = true; break; }
+    ni.content = '';
+    fs.inodes[dirIno.ino].entries.push({ name, ino: ni.ino });
+    made++;
+  }
+  syncBlocks(fs, fs.inodes[dirIno.ino]);
+  return {
+    lines: [L(`created ${made} empty file(s)${stopped ? '  — STOPPED: no free inodes left' : ''}`, stopped ? 'c-err' : 'c-ok')],
+    note: stopped
+      ? 'Every one of those files is **0 bytes** and still consumed an inode. The data blocks are untouched, so plain `df` says the disk is nearly empty while writes fail with `No space left on device`. This is the classic `df` vs `df -i` incident, and it is why inodes are allocated at *create* time, not at write time.'
+      : 'Empty files cost an inode but zero data blocks. Run `df` and `df -i` side by side and watch which one moves.'
+  };
+};
+
+/* --------------------------------------------------------------- terminal */
+const termEl = $('#term'), cmdEl = $('#cmd');
+
+function printLines(lines) {
+  for (const l of lines) {
+    const s = document.createElement('span');
+    s.className = 'ln ' + (l.c || '');
+    s.textContent = l.t;
+    termEl.appendChild(s);
+  }
+  termEl.parentElement.scrollTop = termEl.parentElement.scrollHeight;
+}
+function echoPrompt(text) {
+  printLines([{ t: `${'student@linux'}:${cwdStr()}$ ${text}`, c: 'c-hdr' }]);
+}
+
+function fmtNote(md) {
+  if (!md) return '';
+  return md
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/`([^`]+)`/g, (m, x) => {
+      const cls = /^(ln|ln -s|rm|mv|cp|open|close|unlink|rename|link|symlink|chmod|touch|df|cat|echo|stat|readlink|find)$/.test(x) ? ' class="k"'
+        : /^(i_nlink|Links|Inode|Blocks|nlink)$/.test(x) ? ' class="k"'
+        : /^(hard link|symlink|symbolic link)$/.test(x) ? ' class="p"' : '';
+      return `<code${cls}>${x}</code>`;
+    })
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\n/g, '<br>');
+}
+function setNote(res, cmd) {
+  const box = $('#explain');
+  if (!res) return;
+  const parts = [`<h3>${esc(cmd || '')}</h3>`];
+  if (res.warn) parts.push(`<div class="warn"><b>⚠ </b>${fmtNote(res.warn)}</div>`);
+  if (res.note) parts.push(`<p>${fmtNote(res.note)}</p>`);
+  if (!res.note && !res.warn) parts.push('<p class="c-dim" style="color:var(--dimmer)">No inode-level change worth narrating.</p>');
+  box.innerHTML = parts.join('');
+}
+
+function runLine(line, opts = {}) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  if (!opts.quiet) echoPrompt(trimmed);
+  let res;
+  try { res = execLine(trimmed); }
+  catch (e) { printLines([L(`internal sim error: ${e.message}`, 'c-err')]); console.error(e); return; }
+  if (!res) { render(); return; }
+  if (res.lines && res.lines.length) printLines(res.lines);
+  if (res.focus) state.focus = res.focus;
+  if (res.touched) {
+    requestAnimationFrame(() => {
+      res.touched.forEach(ino => {
+        const el = canvas.querySelector(`[data-i$="|${ino}"]`);
+        if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+      });
+    });
+  }
+  setNote(res, trimmed);
+  render();
+}
+
+/* ------------------------------------------------------------- scenarios */
+const SCENARIOS = [
+  { t: '1 · Anatomy of a file', d: 'a name, an inode, and some blocks',
+    steps: ['touch todo.txt', 'ls -li', 'echo buy milk > todo.txt', 'stat todo.txt', 'ls -li'] },
+  { t: '2 · Hard link: two names, one inode', d: 'ln costs nothing but a directory row',
+    steps: ['ln notes.txt memo.txt', 'ls -li', 'stat notes.txt', 'echo extra line >> memo.txt', 'cat notes.txt'] },
+  { t: '3 · rm is really unlink()', d: 'delete a name, not a file',
+    steps: ['rm notes.txt', 'ls -li', 'cat memo.txt', 'stat memo.txt'] },
+  { t: '4 · The last name goes', d: 'now the blocks are actually freed',
+    steps: ['df', 'rm memo.txt', 'df', 'df -i'] },
+  { t: '5 · Deleted but still open', d: 'the classic "why is my disk full"',
+    steps: ['touch log.txt', 'echo first line > log.txt', 'df', 'open log.txt', 'rm log.txt', 'lsof', 'df', 'close', 'df'] },
+  { t: '6 · A symlink stores a path', d: 'its own inode, its own number',
+    steps: ['echo the real file > target.txt', 'ln -s target.txt latest', 'ls -l', 'readlink latest', 'stat latest', 'stat -L latest', 'cat latest'] },
+  { t: '7 · Dangling, then resurrected', d: 'proof that a link is only text',
+    steps: ['rm target.txt', 'cat latest', 'file latest', 'echo brand new file > target.txt', 'cat latest', 'stat -L latest'] },
+  { t: '8 · Hard link vs symlink under rm', d: 'the difference in one screen',
+    steps: ['echo payload > real.txt', 'ln real.txt hard.txt', 'ln -s real.txt sym.txt', 'ls -li', 'rm real.txt', 'cat hard.txt', 'cat sym.txt'] },
+  { t: '9 · Hard links cannot cross filesystems', d: 'EXDEV, and why',
+    steps: ['mount', 'ls -li /data', 'ln /data/backup.db ./boring', 'ln -s /data/backup.db ./boring', 'ls -l', 'cat boring'] },
+  { t: '10 · cp vs ln vs mv', d: 'three commands, three very different costs',
+    steps: ['echo payload > a.txt', 'cp a.txt copy.txt', 'ln a.txt hard.txt', 'mv a.txt moved.txt', 'ls -li', 'stat copy.txt', 'stat hard.txt', 'stat moved.txt'] },
+  { t: '11 · Directories are files too', d: 'their data is a name→inode table',
+    steps: ['mkdir docs', 'stat docs', 'mkdir docs/api', 'stat docs', 'ls -a', 'touch docs/api/x.md', 'ls -l docs/api'] },
+  { t: '12 · Symlink loops', d: 'ELOOP and the 8-hop limit',
+    steps: ['ln -s loopb loopa', 'ln -s loopa loopb', 'ls -l', 'cat loopa', 'readlink loopa'] },
+  { t: '13 · Run out of inodes', d: 'a "full" disk with nothing on it',
+    steps: ['df', 'df -i', 'fill 40', 'df', 'df -i', 'touch newfile.txt'] },
+];
+
+function renderScens() {
+  const box = $('#scens');
+  box.innerHTML = '';
+  SCENARIOS.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.className = 'scnbtn' + (state.scenario === i ? ' on' : '');
+    const prog = state.scenario === i ? `<span style="color:var(--accent)">step ${state.sstep}/${s.steps.length}</span>` : '';
+    b.innerHTML = `<div class="t">${esc(s.t)} ${prog}</div><div class="d">${esc(s.d)}</div>`;
+    b.onclick = () => {
+      if (state.scenario !== i) { state.scenario = i; state.sstep = 0; }
+      advanceScenario();
+    };
+    box.appendChild(b);
+  });
+}
+function advanceScenario() {
+  if (state.scenario == null) { state.scenario = 0; state.sstep = 0; }
+  const s = SCENARIOS[state.scenario];
+  if (state.sstep >= s.steps.length) {
+    printLines([L(`— ${s.t}: done. Pick another scenario, or poke around yourself. —`, 'c-dim')]);
+    state.sstep = 0; renderScens(); return;
+  }
+  runLine(s.steps[state.sstep++]);
+  renderScens();
+}
+
+/* ------------------------------------------------------------------ input */
+const CHIPS = ['ls -li', 'stat notes.txt', 'touch x', 'echo hi > x', 'ln notes.txt n2', 'ln -s notes.txt lat',
+               'rm n2', 'cat lat', 'readlink lat', 'mkdir d', 'cp notes.txt c2', 'mv notes.txt m2',
+               'open notes.txt', 'lsof', 'close', 'df', 'df -i', 'fill 20', 'find -inum 13', 'tree', 'mount', 'help'];
+
+function complete(tok) {
+  const eq = tok.lastIndexOf('=') + 1;
+  let path = tok.slice(eq);
+  const slash = path.lastIndexOf('/');
+  const dirPart = slash >= 0 ? path.slice(0, slash + 1) : '';
+  const base = slash >= 0 ? path.slice(slash + 1) : path;
+  const dirRaw = dirPart || '.';
+  const r = resolve(dirRaw, true);
+  if (r.err) return null;
+  const fs = state.fss[r.fs]; const d = fs.inodes[r.ino];
+  if (d.type !== 'dir') return null;
+  const cands = d.entries.filter(e => e.name !== '.' && e.name.startsWith(base)).map(e => e.name);
+  if (!cands.length) return null;
+  if (cands.length === 1) {
+    const isDir = fs.inodes[d.entries.find(e => e.name === cands[0]).ino].type === 'dir';
+    return tok.slice(0, eq) + dirPart + cands[0] + (isDir ? '/' : ' ');
+  }
+  printLines([L(cands.join('   '), 'c-dim')]);
+  return tok;
+}
+
+cmdEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const v = cmdEl.value;
+    if (v.trim()) { state.history.push(v); state.hix = state.history.length; }
+    cmdEl.value = '';
+    runLine(v);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (state.hix > 0) { state.hix--; cmdEl.value = state.history[state.hix] || ''; }
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (state.hix < state.history.length - 1) { state.hix++; cmdEl.value = state.history[state.hix] || ''; }
+    else { state.hix = state.history.length; cmdEl.value = ''; }
+  } else if (e.key === 'Tab') {
+    e.preventDefault();
+    const v = cmdEl.value;
+    const m = v.match(/(\S*)$/);
+    const tok = m ? m[1] : '';
+    const res = complete(tok);
+    if (res != null) cmdEl.value = v.slice(0, v.length - tok.length) + res;
+  } else if (e.ctrlKey && e.key.toLowerCase() === 'l') {
+    e.preventDefault(); termEl.innerHTML = '';
+  }
+});
+
+/* ------------------------------------------------------------- interaction */
+canvas.addEventListener('click', e => {
+  const row = e.target.closest('[data-e],[data-i],[data-b]');
+  if (!row) { if (state.focus) { state.focus = null; render(); } return; }
+  if (row.dataset.e) { state.focus = { fs: row.dataset.fs, ino: +row.dataset.ino }; }
+  else if (row.dataset.i) { const [fs, ino] = row.dataset.i.split('|'); state.focus = { fs, ino: +ino }; }
+  else if (row.dataset.b) { const [fs, id] = row.dataset.b.split('|');
+    const own = state.fss[fs].blocks[id]; if (own) state.focus = { fs, ino: own.owner }; }
+  render();
+});
+let rafPending = false;
+canvas.addEventListener('mouseover', e => {
+  const row = e.target.closest('[data-e],[data-i],[data-b]');
+  if (!row) return;
+  let f = null;
+  if (row.dataset.e) f = { fs: row.dataset.fs, ino: +row.dataset.ino };
+  else if (row.dataset.i) { const [fs, ino] = row.dataset.i.split('|'); f = { fs, ino: +ino }; }
+  else if (row.dataset.b) { const [fs, id] = row.dataset.b.split('|');
+    const own = state.fss[fs].blocks[id]; if (own) f = { fs, ino: own.owner }; }
+  if (!f) return;
+  state.hover = f;
+  if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; render(); }); }
+});
+canvas.addEventListener('mouseleave', () => { state.hover = null; render(); });
+$('#board').addEventListener('scroll', () => { if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; drawWires(); }); } });
+window.addEventListener('resize', () => drawWires());
+$('#opt-wires').addEventListener('change', render);
+$('#opt-hidden').addEventListener('change', render);
+$('#fsel').addEventListener('change', render);
+$('#btn-reset').addEventListener('click', () => { bootFS(); termEl.innerHTML = ''; state.scenario = null; state.sstep = 0; welcome(); render(); renderScens(); });
+$('#btn-help').addEventListener('click', () => runLine('help'));
+$('#btn-tour').addEventListener('click', () => { if (state.scenario == null) state.scenario = 0; advanceScenario(); });
+$('#chips').innerHTML = CHIPS.map(c => `<span class="chip">${esc(c)}</span>`).join('');
+$('#chips').addEventListener('click', e => { if (e.target.classList.contains('chip')) runLine(e.target.textContent); });
+document.addEventListener('click', e => { if (!e.target.closest('button,select,input,.chip,.scnbtn') && !window.getSelection().toString()) cmdEl.focus(); });
+
+/* -------------------------------------------------------------------- boot */
+function welcome() {
+  printLines([
+    L('inode/lab — a tiny Linux filesystem you can take apart.', 'c-hdr'),
+    L('A "file" is two separate objects: a directory entry (a name) and an inode (everything else).', ''),
+    L('Everything you create shows up on the right in three columns: names → inodes → data blocks.', ''),
+    L('', ''),
+  ]);
+  runLine('ls -li', { quiet: true });
+  printLines([L('', ''), L('Pick a Scenario on the right to start, or just type a command.', 'c-dim')]);
+  $('#explain').innerHTML = `<h3>Start here</h3>
+    <p>When you type <code>ls -l</code> you are looking at <b>two different objects</b> that Linux keeps apart:</p>
+    <div class="key"><b>The directory entry</b> — a row in a directory's data holding
+      <code>(name, inode&nbsp;#)</code>. This is the only place the filename is ever stored.</div>
+    <div class="key"><b>The inode</b> — everything else about the file: size, permissions, timestamps,
+      link count, and the list of data blocks. It has <b>no name</b>.</div>
+    <p>Everything else follows from that split. <code>ln</code> adds a row, <code>rm</code> deletes a row,
+      <code>ln -s</code> creates a <em>second</em> inode holding a path string.</p>
+    <p class="c-dim" style="color:var(--dimmer)">Click any name, inode or block in the middle panel to trace
+      one object all the way through the three columns.</p>`;
+}
+
+bootFS();
+welcome();
+renderScens();
+render();
+setTimeout(() => cmdEl.focus(), 60);
+
+</script>
+</body>
+</html>

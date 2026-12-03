@@ -1,0 +1,99 @@
+<body>
+<div id="app">
+<header>
+  <div class="brand"><b>inode</b><i>/</i>lab</div>
+  <div class="tag">files · inodes · hard links · symlinks — a Linux filesystem you can poke at</div>
+  <div class="spacer"></div>
+  <div class="gauge" id="g-ino"><span>inodes</span><div class="bar"><i></i></div><span class="v"></span></div>
+  <div class="gauge" id="g-blk"><span>blocks</span><div class="bar"><i></i></div><span class="v"></span></div>
+  <label class="chk"><input type="checkbox" id="opt-wires" checked> all links</label>
+  <label class="chk"><input type="checkbox" id="opt-hidden"> <code style="font-family:var(--mono)">.</code>/<code style="font-family:var(--mono)">..</code></label>
+  <select id="fsel" title="Which filesystem to draw">
+    <option value="all">both filesystems</option>
+    <option value="/">/ (sda1)</option>
+    <option value="/data">/data (sdb1)</option>
+  </select>
+  <button id="btn-tour" class="primary">▶ Guided tour</button>
+  <button id="btn-reset">Reset</button>
+  <button id="btn-help">?</button>
+</header>
+<main>
+  <!-- ============ terminal ============ -->
+  <section class="pane">
+    <div class="pane-head"><span class="dot"></span>Terminal
+      <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-family:var(--mono);font-size:10.5px" id="cwdlbl"></span>
+    </div>
+    <div class="scroll" id="termscroll"><div id="term"></div></div>
+    <div id="promptline">
+      <span class="ps1" id="ps1"></span>
+      <input id="cmd" type="text" autocomplete="off" spellcheck="false" placeholder="try:  ls -li">
+    </div>
+    <div class="chips" id="chips"></div>
+  </section>
+
+  <!-- ============ visual board ============ -->
+  <section class="pane">
+    <div class="pane-head"><span class="dot" style="background:var(--ino)"></span>On disk
+      <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-size:10px;color:var(--dimmer)">
+        click any name / inode / block to trace it
+      </span>
+    </div>
+    <div id="board">
+      <div id="canvas">
+        <svg id="wires" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="ah-hard" markerWidth="7" markerHeight="7" refX="6" refY="3.2" orient="auto">
+              <path d="M0,0 L7,3.2 L0,6.4 z" fill="#7ee787"></path>
+            </marker>
+            <marker id="ah-data" markerWidth="7" markerHeight="7" refX="6" refY="3.2" orient="auto">
+              <path d="M0,0 L7,3.2 L0,6.4 z" fill="#79c0ff"></path>
+            </marker>
+            <marker id="ah-sym" markerWidth="8" markerHeight="8" refX="6" refY="3.2" orient="auto">
+              <path d="M0,0 L7,3.2 L0,6.4 z" fill="#d2a8ff"></path>
+            </marker>
+          </defs>
+        </svg>
+        <div class="col" id="col-dirs"><h2>① Directories — name → inode maps</h2></div>
+        <div class="col" id="col-inodes"><h2>② Inode table — metadata + block pointers</h2></div>
+        <div class="col" id="col-blocks"><h2>③ Data blocks</h2></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ explanation ============ -->
+  <section class="pane">
+    <div class="pane-head"><span class="dot" style="background:var(--sym)"></span>What just happened</div>
+    <div class="scroll">
+      <div id="explain"></div>
+      <div class="pane-head" style="border-top:1px solid var(--line)"><span class="dot" style="background:var(--file)"></span>Scenarios</div>
+      <div id="scens"></div>
+      <div class="pane-head" style="border-top:1px solid var(--line)"><span class="dot" style="background:var(--blk)"></span>Legend &amp; rules</div>
+      <div class="legend">
+        <div><span class="sw" style="background:var(--dir)"></span><b>Directory</b> — itself a file whose data is a list of
+          <code style="font-family:var(--mono)">(name, inode#)</code> pairs.</div>
+        <div><span class="sw" style="background:var(--file)"></span><b>Regular file</b> — one inode, N names (hard links), M data blocks.</div>
+        <div><span class="sw" style="background:var(--sym)"></span><b>Symlink</b> — its own inode holding a <em>path string</em>.</div>
+        <div><span class="sw" style="background:var(--ino)"></span><b>Inode</b> — the number a name points to. Holds size, perms,
+          timestamps, link count and block pointers. <em>No filename.</em></div>
+        <div><span class="sw" style="background:var(--blk)"></span><b>Data block</b> — where the bytes live. Teaching block size
+          is <b>32 B</b> (real ext4 = 4 KiB) so you can watch allocation.</div>
+        <hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
+        <div><b>The rules this sim enforces</b></div>
+        <div>· <code style="font-family:var(--mono)">rm</code> is really <code style="font-family:var(--mono)">unlink()</code>: it deletes one
+          <em>name</em>, not the file.</div>
+        <div>· Data is freed only when <b>links = 0</b> <em>and</em> <b>open fds = 0</b>.</div>
+        <div>· A hard link cannot cross filesystems (<code style="font-family:var(--mono)">EXDEV</code>) and cannot target a
+          directory.</div>
+        <div>· A symlink can cross filesystems, can point at a directory, and can dangle.</div>
+        <div>· <code style="font-family:var(--mono)">mv</code> in one fs = rename (inode survives).
+          <code style="font-family:var(--mono)">cp</code> = brand-new inode + blocks.</div>
+        <div>· Inodes are a finite resource — run out and you get
+          <code style="font-family:var(--mono)">No space left on device</code> with terabytes free.</div>
+        <hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
+        <div><kbd>↑</kbd>/<kbd>↓</kbd> history · <kbd>Tab</kbd> complete · <kbd>Ctrl</kbd>+<kbd>L</kbd> clear · click a chip to run it</div>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+<script>
