@@ -14,6 +14,18 @@ xdg-open index.html      # Linux
 
 ---
 
+## Video tutorial
+
+A 4-minute narrated Manim walkthrough of exactly what this sim teaches —
+the three-object model (directories / inode table / data blocks), inode
+anatomy, `rm` as `unlink()` with the open-fd twist, hard vs symbolic links,
+cross-device behaviour, `mv` vs `cp`, and inode exhaustion (`df` vs `df -i`).
+
+▶ [`media/linux-inode-tutorial.mp4`](media/linux-inode-tutorial.mp4)
+(1080p60, subtitles in [`media/linux-inode-tutorial.srt`](media/linux-inode-tutorial.srt))
+
+---
+
 ## The idea
 
 Most filesystem explanations draw a file as one box. That is the mistake that
@@ -112,6 +124,7 @@ index.html      the deliverable — everything, in one file
 build.sh        regenerates index.html from src/
 src/            the parts it is assembled from (CSS, model, commands, renderer, UI)
 tests/          342 assertions across three suites
+media/          narrated Manim video tutorial + subtitles
 ```
 
 `index.html` is generated. Edit `src/`, then:

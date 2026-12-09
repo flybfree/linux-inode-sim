@@ -1,0 +1,196 @@
+1
+00:00:00,000 --> 00:00:01,834
+What actually is a file, in Linux?
+
+2
+00:00:02,184 --> 00:00:07,667
+By the end of this video you will know exactly what happens when you type ln, ln -s, and rm.
+
+3
+00:00:08,017 --> 00:00:09,821
+Based on the linux-inode-sim project.
+
+4
+00:00:11,300 --> 00:00:15,362
+Most people picture a file as one box: a name, with the data inside.
+
+5
+00:00:15,712 --> 00:00:19,267
+That single-box picture is the root of every confusion about inodes.
+
+6
+00:00:19,617 --> 00:00:23,282
+A file in Linux is three separate objects, kept visibly apart.
+
+7
+00:00:23,632 --> 00:00:27,068
+First: directories, which are just name to inode-number maps.
+
+8
+00:00:27,418 --> 00:00:32,011
+Second: the inode table, holding metadata and pointers to where the bytes live.
+
+9
+00:00:32,361 --> 00:00:34,986
+Third: data blocks, the bytes themselves.
+
+10
+00:00:35,336 --> 00:00:40,852
+The name points to an inode number. The inode points to blocks. Three hops, three objects.
+
+11
+00:00:41,452 --> 00:00:47,136
+Let us open up one inode and look inside. Here is the entry README.md, pointing at inode fourteen.
+
+12
+00:00:47,486 --> 00:00:51,597
+The inode stores the type, the permission mode, the owner, the timestamps,
+
+13
+00:00:51,947 --> 00:00:55,098
+and the list of data block numbers: blocks three and four.
+
+14
+00:00:55,448 --> 00:00:59,529
+Notice what is missing. There is no name field. Inodes are anonymous.
+
+15
+00:00:59,879 --> 00:01:05,380
+Names do not live in inodes. Names live in directories, as pairs of a name and a bare inode number.
+
+16
+00:01:05,980 --> 00:01:08,401
+Now the big one. What does rm actually do?
+
+17
+00:01:08,751 --> 00:01:14,706
+Say a program has notes.txt open, file descriptor three. We type rm notes.txt.
+
+18
+00:01:15,056 --> 00:01:20,896
+Rm does not delete anything. It is just a syscall called unlink: it removes one name from one directory.
+
+19
+00:01:21,246 --> 00:01:26,093
+The link count drops. If a second name existed, the inode keeps living with full data.
+
+20
+00:01:26,443 --> 00:01:31,575
+Delete the very last name too, and still nothing is freed, because a file descriptor is open.
+
+21
+00:01:31,925 --> 00:01:36,237
+The kernel badges the inode unlinked, and df keeps charging you for its blocks.
+
+22
+00:01:36,587 --> 00:01:39,648
+This is why a deleted log file can silently fill your disk.
+
+23
+00:01:39,998 --> 00:01:45,341
+Close the last file descriptor, and now, and only now, the inode and its blocks are freed.
+
+24
+00:01:45,691 --> 00:01:51,417
+Rm unlinks. The data leaves last, when the final name and the final open handle both go away.
+
+25
+00:01:52,017 --> 00:01:58,842
+Two commands, two completely different mechanisms. First, a hard link: ln notes.txt note2.
+
+26
+00:01:59,192 --> 00:02:04,093
+All ln does is add a second name pointing at the same inode number. No copy is made.
+
+27
+00:02:04,443 --> 00:02:08,694
+The link count is two. There is no original and no copy; they are equals.
+
+28
+00:02:09,044 --> 00:02:15,340
+A symbolic link is a totally different animal. ln -s stores a path inside a brand new, tiny inode.
+
+29
+00:02:15,690 --> 00:02:22,122
+The symlink holds the target as a string, and a short one fits right inside the inode, using zero data blocks.
+
+30
+00:02:22,472 --> 00:02:27,218
+And because a symlink stores a path, not an inode number, it can cross filesystems freely.
+
+31
+00:02:27,568 --> 00:02:31,905
+A hard link cannot: inode numbers only mean something inside one filesystem.
+
+32
+00:02:32,255 --> 00:02:36,651
+The kernel answers with, invalid cross-device link. The symlink works fine.
+
+33
+00:02:37,251 --> 00:02:41,478
+One question interviews love: what is the difference between mv and cp?
+
+34
+00:02:41,828 --> 00:02:48,525
+Watch the inode number. After mv a.txt b.txt, the name changed but the inode is still fifteen.
+
+35
+00:02:48,875 --> 00:02:52,474
+A move is just editing a directory entry. The bytes never move.
+
+36
+00:02:52,824 --> 00:02:59,945
+After cp a.txt c.txt, the copy gets a fresh inode, eighteen, and its own brand new blocks.
+
+37
+00:03:00,295 --> 00:03:04,172
+Mv renames a name. Cp duplicates an inode and its bytes.
+
+38
+00:03:04,772 --> 00:03:10,944
+One last trick the simulator teaches honestly. Run fill forty: forty tiny files, one small block each.
+
+39
+00:03:11,294 --> 00:03:16,450
+Space is nowhere near full. In fact df cheerfully reports eighty-seven percent free.
+
+40
+00:03:16,800 --> 00:03:19,908
+But ask about inodes with df dash i, and the truth appears.
+
+41
+00:03:20,258 --> 00:03:23,327
+One hundred percent used. No space left on device.
+
+42
+00:03:23,677 --> 00:03:28,406
+You can run out of inodes while bytes are still free, and then you cannot create any file at all.
+
+43
+00:03:28,756 --> 00:03:34,437
+In this teaching sim, blocks are exaggerated to thirty-two bytes and the inode table capped at forty-six.
+
+44
+00:03:34,787 --> 00:03:40,467
+On a real ext4, blocks are four thousand ninety-six bytes and you get hundreds of thousands of inodes.
+
+45
+00:03:41,067 --> 00:03:47,982
+So: a Linux file is three objects. Names live in directories, metadata lives in inodes, bytes live in blocks.
+
+46
+00:03:48,332 --> 00:03:52,748
+Rm unlinks a name; the last name and the last open descriptor free everything.
+
+47
+00:03:53,098 --> 00:03:57,694
+Hard links share an inode, symlinks store a path, and inodes are a budget all their own.
+
+48
+00:03:58,044 --> 00:04:05,252
+Go poke at it yourself: the simulator is flybfree slash linux-inode-sim on GitHub. One html file, no install.
+
+49
+00:04:05,602 --> 00:04:11,760
+Try fill forty, try rm on an open file, try a cross-device ln. Break things. That is how inodes stick.
+
