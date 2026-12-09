@@ -28,6 +28,10 @@ cross-device behaviour, `mv` vs `cp`, and inode exhaustion (`df` vs `df -i`).
 [`linux-inode-tutorial.srt`](https://github.com/flybfree/linux-inode-sim/releases/download/tutorial/linux-inode-tutorial.srt)
 (subtitles).
 
+**Kokoro-voiced version:** [watch or download the MP4](video-output/linux-inode-tutorial-kokoro.mp4)
+with the [matching subtitles](video-output/linux-inode-tutorial-kokoro.srt). The original Manim visuals
+are unchanged; narration uses Kokoro's `b_jarvis` voice.
+
 ---
 
 ## The idea
