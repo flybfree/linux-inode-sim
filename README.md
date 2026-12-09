@@ -14,6 +14,22 @@ xdg-open index.html      # Linux
 
 ---
 
+## Video tutorial
+
+A 4-minute narrated Manim walkthrough of exactly what this sim teaches —
+the three-object model (directories / inode table / data blocks), inode
+anatomy, `rm` as `unlink()` with the open-fd twist, hard vs symbolic links,
+cross-device behaviour, `mv` vs `cp`, and inode exhaustion (`df` vs `df -i`).
+
+▶ [Watch on the release page](https://github.com/flybfree/linux-inode-sim/releases/tag/tutorial)
+— or download directly:
+[`linux-inode-tutorial.mp4`](https://github.com/flybfree/linux-inode-sim/releases/download/tutorial/linux-inode-tutorial.mp4)
+(1080p60) and
+[`linux-inode-tutorial.srt`](https://github.com/flybfree/linux-inode-sim/releases/download/tutorial/linux-inode-tutorial.srt)
+(subtitles).
+
+---
+
 ## The idea
 
 Most filesystem explanations draw a file as one box. That is the mistake that
