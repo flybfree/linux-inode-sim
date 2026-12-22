@@ -162,3 +162,9 @@ rather than a reimplemented model.
   namespace declaration.
 - Works from `file://`, so it is fine as a handout or on a classroom machine
   with no network.
+
+## License
+
+The [MITNC-1.0 (MIT + NO CLAUDE)](LICENSE) license (`LicenseRef-MITNC-1.0`) applies only to original copyrightable material that flybfree owns or has authority to license. Third-party material, public-domain material, existing third-party license terms, attribution notices, and previously granted rights remain unaffected.
+
+Third-party software and voice/model materials retain their original terms.
